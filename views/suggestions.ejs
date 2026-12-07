@@ -1,0 +1,47 @@
+<%- include("header", { title: "Suggestions" }) %>
+<h1>Suggestion Box</h1>
+
+<% if (message) { %><p class="success"><%= message %></p><% } %>
+
+<p><a class="button" href="/suggestions/new">+ Suggest a product</a></p>
+
+<p class="tabs">Show:
+    <a href="/suggestions" class="<%= status === '' ? 'active' : '' %>">All</a>
+    <% ["pending", "approved", "rejected"].forEach((s) => { %>
+        <a href="/suggestions?status=<%= s %>" class="<%= status === s ? 'active' : '' %>"><%= s[0].toUpperCase() + s.slice(1) %></a>
+    <% }) %>
+</p>
+
+<% if (suggestions.length === 0) { %>
+    <p>No suggestions here yet.</p>
+<% } else { %>
+    <table class="suggestions">
+        <tr><th>Product</th><th>Nutrition (per 100 g)</th><th>Note</th><th>Status</th><th>Actions</th></tr>
+        <% suggestions.forEach((s) => { %>
+            <tr>
+                <td>
+                    <strong><%= s.name %></strong><br>
+                    <small><%= s.brand || "No brand" %><% if (s.foodGroup) { %> &middot; <%= s.foodGroup %><% } %></small><br>
+                    <% if (s.nutriScore) { %><span class="grade grade-<%= s.nutriScore %>"><%= s.nutriScore.toUpperCase() %></span><% } %>
+                </td>
+                <td><small>
+                    <%= s.calories ?? "–" %> kcal &middot; sugar <%= s.sugars ?? "–" %> g<br>
+                    fat <%= s.fat ?? "–" %> g &middot; salt <%= s.salt ?? "–" %> g
+                </small></td>
+                <td><small><%= s.note || "" %><% if (s.submittedBy) { %><br>– <%= s.submittedBy %><% } %></small></td>
+                <td><span class="status status-<%= s.status %>"><%= s.status %></span>
+                    <% if (s.productId) { %><br><a href="/products/<%= s.productId %>"><%= s.productId %></a><% } %></td>
+                <td class="row-actions">
+                    <% if (s.status === "pending") { %>
+                        <form action="/suggestions/<%= s.id %>/approve" method="POST"><button type="submit">Approve</button></form>
+                        <form action="/suggestions/<%= s.id %>/reject" method="POST"><button type="submit" class="secondary">Reject</button></form>
+                    <% } %>
+                    <form action="/suggestions/<%= s.id %>/delete" method="POST" onsubmit="return confirm('Delete this suggestion?');">
+                        <button type="submit" class="danger">Delete</button>
+                    </form>
+                </td>
+            </tr>
+        <% }) %>
+    </table>
+<% } %>
+<%- include("footer") %>

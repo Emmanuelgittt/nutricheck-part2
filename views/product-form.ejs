@@ -1,0 +1,58 @@
+<%- include("header", { title: mode === "add" ? "Add Product" : "Edit Product" }) %>
+<h1><%= mode === "add" ? "Add a Product" : "Edit Product" %></h1>
+
+<% if (errors.length) { %>
+    <div class="error-box">
+        <p><strong>Please fix the following:</strong></p>
+        <ul><% errors.forEach((e) => { %><li><%= e %></li><% }) %></ul>
+    </div>
+<% } %>
+
+<form action="<%= mode === 'add' ? '/products/add' : '/products/' + values.id + '/edit' %>" method="POST" class="product-form">
+    <label>Product name *
+        <input type="text" name="name" value="<%= values.name || '' %>" maxlength="200">
+    </label>
+    <label>Brand
+        <input type="text" name="brand" value="<%= values.brand || '' %>" maxlength="200">
+    </label>
+    <label>Quantity (e.g. 500 g)
+        <input type="text" name="quantity" value="<%= values.quantity || '' %>" maxlength="50">
+    </label>
+    <label>Food group
+        <input type="text" name="foodGroup" value="<%= values.foodGroup || '' %>" maxlength="100" placeholder="e.g. Beverages">
+    </label>
+    <label>Nutri-Score
+        <select name="nutriScore">
+            <option value="">Not set</option>
+            <% ["a", "b", "c", "d", "e"].forEach((g) => { %>
+                <option value="<%= g %>" <%= values.nutriScore === g ? "selected" : "" %>><%= g.toUpperCase() %></option>
+            <% }) %>
+        </select>
+    </label>
+    <label>NOVA group (1–4)
+        <input type="number" name="novaGroup" value="<%= values.novaGroup ?? '' %>" min="1" max="4" step="1">
+    </label>
+    <label class="wide">Image URL
+        <input type="text" name="image" value="<%= values.image || '' %>" placeholder="https://...">
+    </label>
+
+    <fieldset class="wide">
+        <legend>Nutrition per 100 g</legend>
+        <% [["calories","Calories (kcal)"],["fat","Fat (g)"],["saturatedFat","Saturated fat (g)"],["carbohydrates","Carbohydrates (g)"],
+            ["sugars","Sugars (g)"],["fiber","Fibre (g)"],["proteins","Protein (g)"],["salt","Salt (g)"]].forEach(([field, label]) => { %>
+            <label><%= label %>
+                <input type="number" name="<%= field %>" value="<%= values[field] ?? '' %>" step="any">
+            </label>
+        <% }) %>
+    </fieldset>
+
+    <label class="wide">Ingredients (separate with commas)
+        <textarea name="ingredients" rows="3"><%= values.ingredients || '' %></textarea>
+    </label>
+
+    <div class="wide actions">
+        <button type="submit"><%= mode === "add" ? "Add product" : "Save changes" %></button>
+        <a href="<%= mode === 'add' ? '/products' : '/products/' + values.id %>">Cancel</a>
+    </div>
+</form>
+<%- include("footer") %>

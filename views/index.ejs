@@ -1,17 +1,22 @@
 <%- include("header", { title: "Home" }) %>
 <h1>NutriCheck</h1>
 <p>Compare grocery products by their Nutri-Score (A to E), calories and sugar.</p>
-<p>Our dataset has <strong><%= total %></strong> products from <a href="https://world.openfoodfacts.org" target="_blank">Open Food Facts</a>, cleaned into a local JSON file.</p>
+<p>Our database has <strong><%= total %></strong> products, stored in Neon PostgreSQL. The data comes from <a href="https://world.openfoodfacts.org" target="_blank">Open Food Facts</a>.</p>
 <h2>Pages</h2>
 <ul>
     <li><a href="/products">/products</a> – all products as cards, with food group and Nutri-Score filters</li>
+    <li><a href="/products/add">/products/add</a> – add a new product</li>
+    <li><a href="/products/nc-001">/products/nc-001</a> – product details, with Edit and Delete</li>
     <li><a href="/search">/search</a> – search form</li>
+    <li><a href="/suggestions/new">/suggestions/new</a> – suggest a product for us to add</li>
+    <li><a href="/suggestions">/suggestions</a> – suggestion box: approve or reject suggestions</li>
 </ul>
-<h2>JSON routes</h2>
+<h2>JSON API</h2>
 <ul>
-    <li><a href="/api/products">/api/products</a> – all products</li>
-    <li><a href="/api/products/nc-001">/api/products/nc-001</a> – one product by id</li>
-    <li><a href="/api/search?keyword=quaker">/api/search?keyword=quaker</a> – search by keyword</li>
-    <li><a href="/api/products?grade=a">/api/products?grade=a</a> – filter by Nutri-Score (also &amp;group=)</li>
+    <li><a href="/api/products">GET /api/products</a> – all products (filters: <a href="/api/products?grade=a">?grade=a</a>, ?group=Beverages)</li>
+    <li><a href="/api/products/nc-001">GET /api/products/nc-001</a> – one product</li>
+    <li><a href="/api/search?keyword=quaker">GET /api/search?keyword=quaker</a> – search by name or brand</li>
+    <li><a href="/api/suggestions">GET /api/suggestions</a> – suggestions (POST to suggest, PATCH to approve/reject, DELETE to remove)</li>
+    <li>POST /api/products – create · PUT /api/products/:id – update · DELETE /api/products/:id – delete (use Postman)</li>
 </ul>
 <%- include("footer") %>

@@ -1,0 +1,43 @@
+<%- include("header", { title: p.name }) %>
+<p><a href="/products">&larr; All products</a></p>
+
+<% if (message) { %><p class="success"><%= message %></p><% } %>
+
+<div class="details">
+    <img src="<%= p.image || '/placeholder.svg' %>" alt="<%= p.name %>" onerror="this.src='/placeholder.svg'">
+    <div>
+        <h1><%= p.name %></h1>
+        <p class="brand"><%= p.brand || "Unknown brand" %> <% if (p.quantity) { %>&middot; <%= p.quantity %><% } %></p>
+        <p><span class="grade grade-<%= p.nutriScore || 'none' %>"><%= p.nutriScore ? p.nutriScore.toUpperCase() : "?" %></span>
+           Nutri-Score &middot; <%= p.foodGroup || "Food group not available" %>
+           <% if (p.novaGroup) { %>&middot; NOVA group <%= p.novaGroup %><% } %></p>
+        <p><small>ID: <%= p.id %><% if (p.barcode) { %> &middot; Barcode: <%= p.barcode %><% } %></small></p>
+
+        <h2>Nutrition (per 100 g)</h2>
+        <table class="nutrition">
+            <tr><td>Calories</td><td><%= p.calories ?? "–" %> kcal</td></tr>
+            <tr><td>Fat</td><td><%= p.fat ?? "–" %> g</td></tr>
+            <tr><td>Saturated fat</td><td><%= p.saturatedFat ?? "–" %> g</td></tr>
+            <tr><td>Carbohydrates</td><td><%= p.carbohydrates ?? "–" %> g</td></tr>
+            <tr><td>Sugars</td><td><%= p.sugars ?? "–" %> g</td></tr>
+            <tr><td>Fibre</td><td><%= p.fiber ?? "–" %> g</td></tr>
+            <tr><td>Protein</td><td><%= p.proteins ?? "–" %> g</td></tr>
+            <tr><td>Salt</td><td><%= p.salt ?? "–" %> g</td></tr>
+        </table>
+
+        <% if (p.ingredients && p.ingredients.length) { %>
+            <h2>Ingredients</h2>
+            <p><%= p.ingredients.join(", ") %></p>
+        <% } %>
+
+        <div class="actions">
+            <a class="button" href="/products/<%= p.id %>/edit">Edit</a>
+            <!-- HTML forms can only send GET or POST, so delete uses POST -->
+            <form action="/products/<%= p.id %>/delete" method="POST"
+                  onsubmit="return confirm('Delete <%= p.name.replace(/'/g, '') %>? This cannot be undone.');">
+                <button type="submit" class="danger">Delete</button>
+            </form>
+        </div>
+    </div>
+</div>
+<%- include("footer") %>

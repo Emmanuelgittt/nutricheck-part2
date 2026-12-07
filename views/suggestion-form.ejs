@@ -1,0 +1,62 @@
+<%- include("header", { title: "Suggest a Product" }) %>
+<h1>Suggest a Product</h1>
+<p>Can't find a product? Tell us about it. Our team reviews every suggestion before it is added to NutriCheck.</p>
+
+<% if (errors.length) { %>
+    <div class="error-box">
+        <p><strong>Please fix the following:</strong></p>
+        <ul><% errors.forEach((e) => { %><li><%= e %></li><% }) %></ul>
+    </div>
+<% } %>
+
+<form action="/suggestions" method="POST" class="product-form">
+    <label>Product name *
+        <input type="text" name="name" value="<%= values.name || '' %>" maxlength="200">
+    </label>
+    <label>Brand
+        <input type="text" name="brand" value="<%= values.brand || '' %>" maxlength="200">
+    </label>
+    <label>Quantity (e.g. 500 g)
+        <input type="text" name="quantity" value="<%= values.quantity || '' %>" maxlength="50">
+    </label>
+    <label>Food group
+        <input type="text" name="foodGroup" value="<%= values.foodGroup || '' %>" maxlength="100" placeholder="e.g. Beverages">
+    </label>
+    <label>Nutri-Score (if you know it)
+        <select name="nutriScore">
+            <option value="">Not sure</option>
+            <% ["a", "b", "c", "d", "e"].forEach((g) => { %>
+                <option value="<%= g %>" <%= values.nutriScore === g ? "selected" : "" %>><%= g.toUpperCase() %></option>
+            <% }) %>
+        </select>
+    </label>
+    <label>Image URL
+        <input type="text" name="image" value="<%= values.image || '' %>" placeholder="https://...">
+    </label>
+
+    <fieldset class="wide">
+        <legend>Nutrition per 100 g (from the label, if you have it)</legend>
+        <% [["calories","Calories (kcal)"],["fat","Fat (g)"],["saturatedFat","Saturated fat (g)"],["carbohydrates","Carbohydrates (g)"],
+            ["sugars","Sugars (g)"],["fiber","Fibre (g)"],["proteins","Protein (g)"],["salt","Salt (g)"]].forEach(([field, label]) => { %>
+            <label><%= label %>
+                <input type="number" name="<%= field %>" value="<%= values[field] ?? '' %>" step="any">
+            </label>
+        <% }) %>
+    </fieldset>
+
+    <label class="wide">Ingredients (separate with commas)
+        <textarea name="ingredients" rows="2"><%= values.ingredients || '' %></textarea>
+    </label>
+    <label class="wide">Why should we add it? (optional)
+        <textarea name="note" rows="2" maxlength="500"><%= values.note || '' %></textarea>
+    </label>
+    <label>Your name (optional)
+        <input type="text" name="submittedBy" value="<%= values.submittedBy || '' %>" maxlength="100">
+    </label>
+
+    <div class="wide actions">
+        <button type="submit">Send suggestion</button>
+        <a href="/suggestions">See all suggestions</a>
+    </div>
+</form>
+<%- include("footer") %>

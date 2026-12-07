@@ -1,16 +1,21 @@
 {
   "name": "nutricheck-part2",
   "version": "1.0.0",
-  "description": "NutriCheck - WEB700 Project Part 2: Express backend for grocery nutrition data",
+  "description": "NutriCheck - WEB700 Project Part 3: Express + Neon PostgreSQL (Sequelize)",
   "main": "server.js",
   "scripts": {
     "prepare-data": "node scripts/prepare-data.js",
-    "start": "node server.js"
+    "start": "node server.js",
+    "import-db": "node scripts/import-to-neon.js"
   },
   "author": "Team NutriCheck - Emmanuel Okonkwo, Obioma Fortune",
   "license": "ISC",
   "dependencies": {
+    "dotenv": "^18.0.10",
+    "ejs": "^3.1.10",
     "express": "^5.1.0",
-    "ejs": "^3.1.10"
+    "pg": "^8.23.1",
+    "pg-hstore": "^2.3.4",
+    "sequelize": "^6.37.8"
   }
 }

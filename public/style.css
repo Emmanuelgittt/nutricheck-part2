@@ -18,3 +18,33 @@ footer { text-align: center; padding: 16px; font-size: 13px; color: #666; }
 .filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 8px; }
 .filters label { display: flex; flex-direction: column; font-size: 13px; color: #555; gap: 4px; }
 .filters select, .filters button { font-size: 15px; padding: 6px 8px; }
+.success { color: #1e7a3a; font-weight: bold; background: #e6f4ea; padding: 8px 12px; border-radius: 6px; }
+.button, button { display: inline-block; background: #2e7d32; color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; font-size: 15px; text-decoration: none; cursor: pointer; }
+button.danger { background: #c62828; }
+.filters button { background: #2e7d32; }
+.card h3 a { color: #222; text-decoration: none; }
+.details { display: grid; grid-template-columns: minmax(180px, 300px) 1fr; gap: 24px; align-items: start; }
+.details img { width: 100%; max-height: 320px; object-fit: contain; background: #fff; border: 1px solid #ddd; border-radius: 8px; }
+.nutrition { border-collapse: collapse; min-width: 260px; }
+.nutrition td { border-bottom: 1px solid #ddd; padding: 4px 8px; }
+.actions { display: flex; gap: 12px; align-items: center; margin-top: 16px; }
+.actions form { margin: 0; }
+.product-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px 20px; max-width: 900px; }
+.product-form label { display: flex; flex-direction: column; font-size: 14px; color: #444; gap: 4px; }
+.product-form input, .product-form select, .product-form textarea { font-size: 15px; padding: 7px 8px; border: 1px solid #bbb; border-radius: 4px; font-family: inherit; }
+.product-form .wide { grid-column: 1 / -1; }
+.product-form fieldset { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px 16px; border: 1px solid #ddd; border-radius: 6px; padding: 12px; }
+.error-box { background: #fdecea; border: 1px solid #f5c2c0; color: #8a1c1c; padding: 10px 14px; border-radius: 6px; max-width: 900px; }
+@media (max-width: 640px) { .details { grid-template-columns: 1fr; } }
+button.secondary { background: #757575; }
+.tabs a { margin-right: 10px; }
+.tabs a.active { font-weight: bold; text-decoration: none; color: #222; }
+table.suggestions { border-collapse: collapse; width: 100%; background: #fff; }
+table.suggestions th, table.suggestions td { border: 1px solid #ddd; padding: 8px 10px; text-align: left; vertical-align: top; }
+table.suggestions th { background: #eee; }
+.row-actions form { display: inline-block; margin: 0 4px 4px 0; }
+.row-actions button { padding: 5px 10px; font-size: 13px; }
+.status { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 13px; text-transform: capitalize; }
+.status-pending { background: #fff3cd; color: #7a5a00; }
+.status-approved { background: #e6f4ea; color: #1e7a3a; }
+.status-rejected { background: #f1f1f1; color: #666; }

@@ -1,14 +1,20 @@
 /******************************************************************************
- * NutriCheck - WEB700 Project Part 2
+ * NutriCheck - WEB700 Project Part 3
  * Team NutriCheck: Emmanuel Okonkwo (121127252), Obioma Fortune (111118261)
  *
- * Express backend that serves our cleaned Open Food Facts data as JSON
- * routes and as EJS pages, with a search form and basic validation.
+ * Express server that reads and writes grocery products in our Neon
+ * PostgreSQL database using Sequelize. It serves:
+ *   - EJS pages for people (browse, search, filter, add, edit, delete)
+ *   - JSON API routes for code and Postman (full CRUD)
+ * All input is validated on the server before it reaches the database.
  ******************************************************************************/
 
 const express = require("express");
 const path = require("path");
-const products = require("./data/products.json");
+const { Op, fn, col } = require("sequelize");
+const sequelize = require("./config/database");
+const Product = require("./models/Product");
+const Suggestion = require("./models/Suggestion");
 
 const app = express();
 const HTTP_PORT = process.env.PORT || 8080;
@@ -16,106 +22,574 @@ const HTTP_PORT = process.env.PORT || 8080;
 app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
 
-app.use(express.urlencoded({ extended: true })); // read form data
-app.use(express.static(path.join(__dirname, "public"))); // CSS
+app.use(express.urlencoded({ extended: true })); // read HTML form data into req.body
+app.use(express.json()); // read JSON bodies (Postman / API) into req.body
+app.use(express.static(path.join(__dirname, "public"))); // CSS and images
 
-// Search by product name or brand (case-insensitive, partial match)
-const searchProducts = (keyword) => {
-    const term = keyword.toLowerCase();
-    return products.filter(
-        (p) =>
-            (p.name || "").toLowerCase().includes(term) ||
-            (p.brand || "").toLowerCase().includes(term)
-    );
+// ===========================================================================
+// Helpers
+// ===========================================================================
+
+const GRADES = ["a", "b", "c", "d", "e"];
+const NUTRITION_FIELDS = ["calories", "fat", "saturatedFat", "carbohydrates", "sugars", "fiber", "proteins", "salt"];
+const NUTRITION_LABELS = {
+    calories: "Calories", fat: "Fat", saturatedFat: "Saturated fat", carbohydrates: "Carbohydrates",
+    sugars: "Sugars", fiber: "Fibre", proteins: "Protein", salt: "Salt",
 };
 
-// Filter by food group and/or Nutri-Score grade (both optional)
-const filterProducts = (group, grade) =>
-    products.filter(
-        (p) =>
-            (!group || p.foodGroup === group) &&
-            (!grade || p.nutriScore === grade)
-    );
-
-// List of food groups for the dropdown, sorted A to Z
-const foodGroups = [...new Set(products.map((p) => p.foodGroup).filter(Boolean))].sort();
-
-// Reads ?group= and ?grade= from the URL and checks they are valid values
-const readFilters = (query) => {
-    const group = typeof query.group === "string" && foodGroups.includes(query.group) ? query.group : "";
-    const grade = typeof query.grade === "string" && "abcde".includes(query.grade) && query.grade.length === 1 ? query.grade : "";
-    return { group, grade };
+/** Builds a WHERE clause from optional search and filter values. */
+const buildWhere = ({ keyword, group, grade }) => {
+    const where = {};
+    if (keyword) {
+        // ILIKE = case-insensitive LIKE in PostgreSQL
+        where[Op.or] = [
+            { name: { [Op.iLike]: `%${keyword}%` } },
+            { brand: { [Op.iLike]: `%${keyword}%` } },
+        ];
+    }
+    if (group) where.foodGroup = group;
+    if (grade) where.nutriScore = grade;
+    return where;
 };
 
-// ---------------------------------------------------------------- HTML pages
+/** Distinct food groups, sorted A to Z, for the filter dropdown. */
+const getFoodGroups = async () => {
+    const rows = await Product.findAll({
+        attributes: [[fn("DISTINCT", col("foodGroup")), "foodGroup"]],
+        where: { foodGroup: { [Op.ne]: null } },
+        order: [["foodGroup", "ASC"]],
+        raw: true,
+    });
+    return rows.map((r) => r.foodGroup);
+};
+
+/** Reads ?group= and ?grade= and keeps only valid values. */
+const readFilters = (query, foodGroups) => ({
+    group: typeof query.group === "string" && foodGroups.includes(query.group) ? query.group : "",
+    grade: typeof query.grade === "string" && GRADES.includes(query.grade) ? query.grade : "",
+});
+
+/** Creates the next id, e.g. nc-196, by looking at the highest id in the table. */
+const nextProductId = async () => {
+    const rows = await Product.findAll({ attributes: ["id"], raw: true });
+    const highest = rows.reduce((max, r) => {
+        const n = parseInt(String(r.id).replace("nc-", ""), 10);
+        return Number.isNaN(n) ? max : Math.max(max, n);
+    }, 0);
+    return `nc-${String(highest + 1).padStart(3, "0")}`;
+};
+
+/** Turns a text box value into a number, null if empty, or NaN if invalid. */
+const toNumber = (value) => {
+    if (value === undefined || value === null || String(value).trim() === "") return null;
+    return Number(value);
+};
+
+/** Accepts ingredients as an array (API) or comma-separated text (form). */
+const toIngredients = (value) => {
+    if (Array.isArray(value)) return value.map((v) => String(v).trim()).filter(Boolean);
+    if (typeof value === "string") return value.split(",").map((v) => v.trim()).filter(Boolean);
+    return [];
+};
+
+/**
+ * Server-side validation for create and update.
+ * Returns { data, errors }: data is the clean object to save,
+ * errors is a list of messages (empty when everything is valid).
+ */
+const validateProduct = (input) => {
+    const errors = [];
+    const text = (v) => (v === undefined || v === null ? "" : String(v).trim());
+
+    const name = text(input.name);
+    if (!name) errors.push("Product name is required.");
+    else if (name.length > 200) errors.push("Product name must be 200 characters or less.");
+
+    const brand = text(input.brand);
+    if (brand.length > 200) errors.push("Brand must be 200 characters or less.");
+
+    const quantity = text(input.quantity);
+    if (quantity.length > 50) errors.push("Quantity must be 50 characters or less.");
+
+    const foodGroup = text(input.foodGroup);
+    if (foodGroup.length > 100) errors.push("Food group must be 100 characters or less.");
+
+    const nutriScore = text(input.nutriScore).toLowerCase();
+    if (nutriScore && !GRADES.includes(nutriScore)) errors.push("Nutri-Score must be A, B, C, D or E.");
+
+    const novaGroup = toNumber(input.novaGroup);
+    if (novaGroup !== null && (!Number.isInteger(novaGroup) || novaGroup < 1 || novaGroup > 4)) {
+        errors.push("NOVA group must be a whole number from 1 to 4.");
+    }
+
+    const image = text(input.image);
+    if (image && !/^https?:\/\/\S+$/i.test(image)) errors.push("Image must be a web address starting with http:// or https://.");
+
+    const nutrition = {};
+    NUTRITION_FIELDS.forEach((field) => {
+        const value = toNumber(input[field]);
+        if (value !== null && (Number.isNaN(value) || value < 0)) {
+            errors.push(`${NUTRITION_LABELS[field]} must be a number that is 0 or more.`);
+        } else if (value !== null && field === "calories" && value > 1000) {
+            errors.push("Calories must be 1000 or less (per 100 g).");
+        } else if (value !== null && field !== "calories" && value > 100) {
+            errors.push(`${NUTRITION_LABELS[field]} must be 100 g or less (per 100 g).`);
+        }
+        nutrition[field] = value === null || Number.isNaN(value) ? null : Math.round(value * 100) / 100;
+    });
+
+    const data = {
+        name,
+        brand: brand || null,
+        quantity: quantity || null,
+        foodGroup: foodGroup || null,
+        nutriScore: nutriScore || null,
+        novaGroup,
+        image: image || null,
+        imageSmall: image || null,
+        ...nutrition,
+        ingredients: toIngredients(input.ingredients),
+    };
+    return { data, errors };
+};
+
+/** Validates a suggestion: the same product rules, plus the note and name of the person. */
+const validateSuggestion = (input) => {
+    const { data, errors } = validateProduct(input);
+    const note = input.note === undefined || input.note === null ? "" : String(input.note).trim();
+    const submittedBy = input.submittedBy === undefined || input.submittedBy === null ? "" : String(input.submittedBy).trim();
+    if (note.length > 500) errors.push("Note must be 500 characters or less.");
+    if (submittedBy.length > 100) errors.push("Your name must be 100 characters or less.");
+    delete data.imageSmall;
+    return { data: { ...data, note: note || null, submittedBy: submittedBy || null }, errors };
+};
+
+/** Turns an approved suggestion into a new row in the products table. */
+const approveSuggestion = async (suggestion) => {
+    const fields = ["name", "brand", "quantity", "foodGroup", "nutriScore", "novaGroup", "image",
+        ...NUTRITION_FIELDS, "ingredients"];
+    const values = {};
+    fields.forEach((f) => { values[f] = suggestion[f]; });
+    // Run both changes in one transaction: either both are saved or neither is
+    return sequelize.transaction(async (t) => {
+        const product = await Product.create(
+            { id: await nextProductId(), ...values, imageSmall: values.image },
+            { transaction: t }
+        );
+        await suggestion.update({ status: "approved", productId: product.id }, { transaction: t });
+        return product;
+    });
+};
+
+const STATUSES = ["pending", "approved", "rejected"];
+
+/** Finds a suggestion by its number id. Ids that are not whole numbers simply count as "not found". */
+const findSuggestion = (id) => (/^\d+$/.test(String(id)) ? Suggestion.findByPk(Number(id)) : Promise.resolve(null));
+
+/** Product values in the shape the form expects (ingredients as text). */
+const toFormValues = (p) => ({
+    ...p,
+    ingredients: Array.isArray(p.ingredients) ? p.ingredients.join(", ") : p.ingredients || "",
+});
+
+// ===========================================================================
+// HTML pages (EJS)
+// ===========================================================================
 
 // Home page
-app.get("/", (req, res) => {
-    res.render("index", { total: products.length });
+app.get("/", async (req, res, next) => {
+    try {
+        const total = await Product.count(); // SELECT COUNT(*) FROM products
+        res.render("index", { total });
+    } catch (err) {
+        next(err);
+    }
 });
 
-// All products as cards (EJS), with optional filters, e.g. /products?grade=a
-app.get("/products", (req, res) => {
-    const { group, grade } = readFilters(req.query);
-    const list = filterProducts(group, grade);
-    res.render("products", { products: list, total: products.length, foodGroups, group, grade });
+// All products as cards, with optional filters, e.g. /products?grade=a
+app.get("/products", async (req, res, next) => {
+    try {
+        const foodGroups = await getFoodGroups();
+        const { group, grade } = readFilters(req.query, foodGroups);
+        const products = await Product.findAll({
+            where: buildWhere({ group, grade }),
+            order: [["name", "ASC"]],
+        });
+        const total = await Product.count();
+        res.render("products", {
+            products, total, foodGroups, group, grade,
+            message: req.query.deleted ? `"${req.query.deleted}" was deleted.` : null,
+        });
+    } catch (err) {
+        next(err);
+    }
 });
 
-// Search form (EJS)
+// Form to add a new product (must come before /products/:id)
+app.get("/products/add", (req, res) => {
+    res.render("product-form", { mode: "add", values: {}, errors: [] });
+});
+
+// Save a new product: validate, then INSERT
+app.post("/products/add", async (req, res, next) => {
+    try {
+        const { data, errors } = validateProduct(req.body);
+        if (errors.length) {
+            return res.status(400).render("product-form", { mode: "add", values: req.body, errors });
+        }
+        const product = await Product.create({ id: await nextProductId(), ...data });
+        res.redirect(`/products/${product.id}?created=1`);
+    } catch (err) {
+        next(err);
+    }
+});
+
+// One product's details page
+app.get("/products/:id", async (req, res, next) => {
+    try {
+        const product = await Product.findByPk(req.params.id); // SELECT ... WHERE id = ?
+        if (!product) return res.status(404).render("404", { url: req.originalUrl });
+        const message = req.query.created ? "Product added." : req.query.updated ? "Product updated." : null;
+        res.render("product", { p: product, message });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// Form to edit a product, filled in with its current values
+app.get("/products/:id/edit", async (req, res, next) => {
+    try {
+        const product = await Product.findByPk(req.params.id);
+        if (!product) return res.status(404).render("404", { url: req.originalUrl });
+        res.render("product-form", { mode: "edit", values: toFormValues(product.toJSON()), errors: [] });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// Save changes: validate, then UPDATE
+app.post("/products/:id/edit", async (req, res, next) => {
+    try {
+        const product = await Product.findByPk(req.params.id);
+        if (!product) return res.status(404).render("404", { url: req.originalUrl });
+        const { data, errors } = validateProduct(req.body);
+        if (errors.length) {
+            return res.status(400).render("product-form", {
+                mode: "edit", values: { ...req.body, id: product.id }, errors,
+            });
+        }
+        await product.update(data);
+        res.redirect(`/products/${product.id}?updated=1`);
+    } catch (err) {
+        next(err);
+    }
+});
+
+// Delete a product (form uses POST because HTML forms cannot send DELETE)
+app.post("/products/:id/delete", async (req, res, next) => {
+    try {
+        const product = await Product.findByPk(req.params.id);
+        if (!product) return res.status(404).render("404", { url: req.originalUrl });
+        const name = product.name;
+        await product.destroy(); // DELETE FROM products WHERE id = ?
+        res.redirect(`/products?deleted=${encodeURIComponent(name)}`);
+    } catch (err) {
+        next(err);
+    }
+});
+
+// ---------------------------------------------------------------- Suggestion box
+
+// Form where visitors suggest a product
+app.get("/suggestions/new", (req, res) => {
+    res.render("suggestion-form", { values: {}, errors: [] });
+});
+
+// Save a suggestion: validate, then INSERT with status "pending"
+app.post("/suggestions", async (req, res, next) => {
+    try {
+        const { data, errors } = validateSuggestion(req.body);
+        if (errors.length) {
+            return res.status(400).render("suggestion-form", { values: req.body, errors });
+        }
+        await Suggestion.create({ ...data, status: "pending" });
+        res.redirect("/suggestions?thanks=1");
+    } catch (err) {
+        next(err);
+    }
+});
+
+// List suggestions, newest first, with a status filter: /suggestions?status=pending
+app.get("/suggestions", async (req, res, next) => {
+    try {
+        const status = STATUSES.includes(req.query.status) ? req.query.status : "";
+        const suggestions = await Suggestion.findAll({
+            where: status ? { status } : {},
+            order: [["createdAt", "DESC"]],
+        });
+        let message = null;
+        if (req.query.thanks) message = "Thank you! Your suggestion was sent and is waiting for review.";
+        if (req.query.approved) message = `Suggestion approved and added as product ${req.query.approved}.`;
+        if (req.query.rejected) message = "Suggestion rejected.";
+        if (req.query.removed) message = "Suggestion deleted.";
+        res.render("suggestions", { suggestions, status, message });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// Approve: create the product, mark the suggestion approved
+app.post("/suggestions/:id/approve", async (req, res, next) => {
+    try {
+        const suggestion = await findSuggestion(req.params.id);
+        if (!suggestion) return res.status(404).render("404", { url: req.originalUrl });
+        if (suggestion.status !== "pending") return res.redirect("/suggestions");
+        const product = await approveSuggestion(suggestion);
+        res.redirect(`/suggestions?approved=${product.id}`);
+    } catch (err) {
+        next(err);
+    }
+});
+
+// Reject: keep the record but mark it rejected
+app.post("/suggestions/:id/reject", async (req, res, next) => {
+    try {
+        const suggestion = await findSuggestion(req.params.id);
+        if (!suggestion) return res.status(404).render("404", { url: req.originalUrl });
+        await suggestion.update({ status: "rejected" });
+        res.redirect("/suggestions?rejected=1");
+    } catch (err) {
+        next(err);
+    }
+});
+
+// Delete a suggestion completely
+app.post("/suggestions/:id/delete", async (req, res, next) => {
+    try {
+        const suggestion = await findSuggestion(req.params.id);
+        if (!suggestion) return res.status(404).render("404", { url: req.originalUrl });
+        await suggestion.destroy();
+        res.redirect("/suggestions?removed=1");
+    } catch (err) {
+        next(err);
+    }
+});
+
+// Search form
 app.get("/search", (req, res) => {
     res.render("search", { keyword: "", results: [], error: null, searched: false });
 });
 
-// Process the search form with basic validation
-app.post("/search", (req, res) => {
-    const keyword = (req.body.keyword || "").trim();
-
-    if (!keyword) {
-        return res.render("search", {
-            keyword: "",
-            results: [],
-            error: "Please enter a search keyword.",
-            searched: false,
-        });
+// Process the search form
+app.post("/search", async (req, res, next) => {
+    try {
+        const keyword = (req.body.keyword || "").trim();
+        if (!keyword) {
+            return res.status(400).render("search", {
+                keyword: "", results: [], error: "Please enter a search keyword.", searched: false,
+            });
+        }
+        const results = await Product.findAll({ where: buildWhere({ keyword }), order: [["name", "ASC"]] });
+        res.render("search", { keyword, results, error: null, searched: true });
+    } catch (err) {
+        next(err);
     }
-
-    const results = searchProducts(keyword);
-    res.render("search", { keyword, results, error: null, searched: true });
 });
 
-// ---------------------------------------------------------------- JSON routes
+// ===========================================================================
+// JSON API (used by Postman)
+// ===========================================================================
 
-// All products, with optional filters, e.g. /api/products?grade=a&group=Beverages
-app.get("/api/products", (req, res) => {
-    const { group, grade } = readFilters(req.query);
-    res.json(filterProducts(group, grade));
-});
-
-// One product by id, e.g. /api/products/nc-001
-app.get("/api/products/:id", (req, res) => {
-    const product = products.find((p) => p.id === req.params.id);
-    if (!product) {
-        return res.status(404).json({ error: `Product not found: ${req.params.id}` });
+// READ all, with optional filters: /api/products?grade=a&group=Beverages
+app.get("/api/products", async (req, res, next) => {
+    try {
+        const grade = typeof req.query.grade === "string" ? req.query.grade.toLowerCase() : "";
+        if (grade && !GRADES.includes(grade)) {
+            return res.status(400).json({ error: "grade must be a, b, c, d or e." });
+        }
+        const group = typeof req.query.group === "string" ? req.query.group.trim() : "";
+        const products = await Product.findAll({ where: buildWhere({ group, grade }), order: [["id", "ASC"]] });
+        res.json({ count: products.length, products });
+    } catch (err) {
+        next(err);
     }
-    res.json(product);
 });
 
-// Search with a query string, e.g. /api/search?keyword=quaker
-app.get("/api/search", (req, res) => {
-    const keyword = typeof req.query.keyword === "string" ? req.query.keyword.trim() : "";
-    if (!keyword) {
-        return res.status(400).json({ error: "Please provide a keyword, e.g. /api/search?keyword=quaker" });
+// SEARCH by name or brand: /api/search?keyword=quaker
+app.get("/api/search", async (req, res, next) => {
+    try {
+        const keyword = typeof req.query.keyword === "string" ? req.query.keyword.trim() : "";
+        if (!keyword) {
+            return res.status(400).json({ error: "Please provide a keyword, e.g. /api/search?keyword=quaker" });
+        }
+        const results = await Product.findAll({ where: buildWhere({ keyword }), order: [["name", "ASC"]] });
+        res.json({ keyword, count: results.length, results });
+    } catch (err) {
+        next(err);
     }
-    const results = searchProducts(keyword);
-    res.json({ keyword, count: results.length, results });
 });
 
-// ---------------------------------------------------------------- 404
+// READ one: /api/products/nc-001
+app.get("/api/products/:id", async (req, res, next) => {
+    try {
+        const product = await Product.findByPk(req.params.id);
+        if (!product) return res.status(404).json({ error: `Product not found: ${req.params.id}` });
+        res.json(product);
+    } catch (err) {
+        next(err);
+    }
+});
+
+// CREATE: POST /api/products with a JSON body
+app.post("/api/products", async (req, res, next) => {
+    try {
+        const { data, errors } = validateProduct(req.body || {});
+        if (errors.length) return res.status(400).json({ error: "Validation failed", details: errors });
+        const product = await Product.create({ id: await nextProductId(), ...data });
+        res.status(201).json({ message: "Product created", product });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// UPDATE: PUT /api/products/:id with the fields to change
+app.put("/api/products/:id", async (req, res, next) => {
+    try {
+        const product = await Product.findByPk(req.params.id);
+        if (!product) return res.status(404).json({ error: `Product not found: ${req.params.id}` });
+        // Start from the current values, apply the changes, then validate the result
+        const merged = { ...product.toJSON(), ...(req.body || {}) };
+        const { data, errors } = validateProduct(merged);
+        if (errors.length) return res.status(400).json({ error: "Validation failed", details: errors });
+        if (req.body && req.body.image === undefined) data.imageSmall = product.imageSmall; // keep existing thumbnail
+        await product.update(data);
+        res.json({ message: "Product updated", product });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// DELETE: DELETE /api/products/:id
+app.delete("/api/products/:id", async (req, res, next) => {
+    try {
+        const product = await Product.findByPk(req.params.id);
+        if (!product) return res.status(404).json({ error: `Product not found: ${req.params.id}` });
+        await product.destroy();
+        res.json({ message: "Product deleted", id: req.params.id });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// ---------------------------------------------------------------- Suggestions API
+
+// READ all suggestions, optional ?status=pending|approved|rejected
+app.get("/api/suggestions", async (req, res, next) => {
+    try {
+        const status = typeof req.query.status === "string" ? req.query.status : "";
+        if (status && !STATUSES.includes(status)) {
+            return res.status(400).json({ error: "status must be pending, approved or rejected." });
+        }
+        const suggestions = await Suggestion.findAll({ where: status ? { status } : {}, order: [["createdAt", "DESC"]] });
+        res.json({ count: suggestions.length, suggestions });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// READ one suggestion
+app.get("/api/suggestions/:id", async (req, res, next) => {
+    try {
+        const suggestion = await findSuggestion(req.params.id);
+        if (!suggestion) return res.status(404).json({ error: `Suggestion not found: ${req.params.id}` });
+        res.json(suggestion);
+    } catch (err) {
+        next(err);
+    }
+});
+
+// CREATE a suggestion
+app.post("/api/suggestions", async (req, res, next) => {
+    try {
+        const { data, errors } = validateSuggestion(req.body || {});
+        if (errors.length) return res.status(400).json({ error: "Validation failed", details: errors });
+        const suggestion = await Suggestion.create({ ...data, status: "pending" });
+        res.status(201).json({ message: "Suggestion received", suggestion });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// UPDATE status: PATCH /api/suggestions/:id with { "status": "approved" } or "rejected"
+app.patch("/api/suggestions/:id", async (req, res, next) => {
+    try {
+        const suggestion = await findSuggestion(req.params.id);
+        if (!suggestion) return res.status(404).json({ error: `Suggestion not found: ${req.params.id}` });
+        const status = req.body && req.body.status;
+        if (!["approved", "rejected"].includes(status)) {
+            return res.status(400).json({ error: 'status must be "approved" or "rejected".' });
+        }
+        if (suggestion.status !== "pending") {
+            return res.status(409).json({ error: `This suggestion was already ${suggestion.status}.` });
+        }
+        if (status === "approved") {
+            const product = await approveSuggestion(suggestion);
+            return res.json({ message: "Suggestion approved", suggestion, product });
+        }
+        await suggestion.update({ status: "rejected" });
+        res.json({ message: "Suggestion rejected", suggestion });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// DELETE a suggestion
+app.delete("/api/suggestions/:id", async (req, res, next) => {
+    try {
+        const suggestion = await findSuggestion(req.params.id);
+        if (!suggestion) return res.status(404).json({ error: `Suggestion not found: ${req.params.id}` });
+        await suggestion.destroy();
+        res.json({ message: "Suggestion deleted", id: Number(req.params.id) });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// ===========================================================================
+// 404 and error handling (must be last)
+// ===========================================================================
 
 app.use((req, res) => {
+    if (req.path.startsWith("/api/")) {
+        return res.status(404).json({ error: `Route not found: ${req.method} ${req.originalUrl}` });
+    }
     res.status(404).render("404", { url: req.originalUrl });
 });
 
-app.listen(HTTP_PORT, () => {
-    console.log(`NutriCheck running at http://localhost:${HTTP_PORT}`);
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+    console.error("Server error:", err.message);
+    if (err.type === "entity.parse.failed") {
+        return res.status(400).json({ error: "Request body is not valid JSON." });
+    }
+    if (req.path.startsWith("/api/")) {
+        return res.status(500).json({ error: "Something went wrong on the server." });
+    }
+    res.status(500).render("error", { message: "Something went wrong on the server. Please try again." });
 });
+
+// ===========================================================================
+// Start: connect to Neon first, then listen
+// ===========================================================================
+
+sequelize
+    .authenticate()
+    .then(() => Suggestion.sync()) // creates the suggestions table the first time (keeps existing data)
+    .then(() => {
+        console.log("Connected to Neon PostgreSQL.");
+        app.listen(HTTP_PORT, () => console.log(`NutriCheck running at http://localhost:${HTTP_PORT}`));
+    })
+    .catch((err) => {
+        console.error("Could not connect to the database:", err.message);
+        process.exit(1);
+    });
