@@ -1,0 +1,54 @@
+<%- include("header", { title: "API Documentation" }) %>
+<h1>NutriCheck Routes &amp; API Documentation</h1>
+<p class="muted">Work in progress (Part 3, Phase 2). Every API route below is also a request in our Postman collection, so it can be run and tested in Postman.</p>
+
+<section class="docs-box">
+    <h2>Run every route in Postman</h2>
+    <ol>
+        <li><a class="button" href="/docs/postman-collection.json">Download the Postman collection</a></li>
+        <li>In Postman: <strong>Import</strong> &rarr; choose the downloaded file.</li>
+        <li>Open the collection's <strong>Variables</strong> tab: set <code>baseUrl</code> to <code><%= baseUrl %></code> and <code>apiKey</code> to our API key.</li>
+        <li>Click <strong>Run collection</strong> (or from a terminal: <code>npx newman run postman/NutriCheck.postman_collection.json</code>).</li>
+    </ol>
+    <p>The collection adds test data and deletes it again at the end, so the database is left as it was.</p>
+</section>
+
+<section class="docs-box">
+    <h2>Security: API key</h2>
+    <p>Anyone can <strong>read</strong> products and <strong>send a suggestion</strong>. Routes that <strong>change data</strong> (marked <span class="lock">key</span>) need the header:</p>
+    <pre>x-api-key: &lt;our API key&gt;</pre>
+    <p>No key &rarr; <strong>401</strong>. Wrong key &rarr; <strong>403</strong>. The key is stored in <code>.env</code> as <code>API_KEY</code> (and in the host's settings when deployed), never in GitHub. In Postman it is the <code>apiKey</code> variable, sent automatically by the collection's Authorization settings.</p>
+    <% if (usingDevKey) { %><p class="muted">This server is using the development key. A real key will be set for deployment.</p><% } %>
+</section>
+
+<% routes.forEach(function (group) { %>
+<h2><%= group.group %></h2>
+<table class="docs-table">
+    <thead>
+        <tr><th>Method</th><th>Path</th><th>What it does</th><% if (group.routes[0].responses) { %><th>Responses</th><th>Postman folder</th><% } %></tr>
+    </thead>
+    <tbody>
+    <% group.routes.forEach(function (r) { %>
+        <tr>
+            <td><span class="method method-<%= r.method.split('/')[0].toLowerCase() %>"><%= r.method %></span></td>
+            <td>
+                <code><%= r.path %></code>
+                <% if (r.auth) { %><span class="lock">key</span><% } %>
+                <% if (r.example) { %><br><a href="<%= r.example %>">try <%= r.example %></a><% } %>
+            </td>
+            <td>
+                <%= r.description %>
+                <% if (r.body) { %><pre><%= JSON.stringify(r.body, null, 2) %></pre><% } %>
+            </td>
+            <% if (group.routes[0].responses) { %>
+            <td><% (r.responses || []).forEach(function (line) { %><div class="resp"><%= line %></div><% }) %></td>
+            <td><%= r.postman || "" %></td>
+            <% } %>
+        </tr>
+    <% }) %>
+    </tbody>
+</table>
+<% }) %>
+
+<p class="muted">Errors from the API are JSON: <code>{ "error": "..." }</code>, plus <code>details</code> for validation. An unknown <code>/api</code> path returns 404 JSON; any other unknown page shows the 404 page.</p>
+<%- include("footer") %>

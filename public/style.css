@@ -48,3 +48,19 @@ table.suggestions th { background: #eee; }
 .status-pending { background: #fff3cd; color: #7a5a00; }
 .status-approved { background: #e6f4ea; color: #1e7a3a; }
 .status-rejected { background: #f1f1f1; color: #666; }
+
+/* API documentation page (/docs) */
+.muted { color: #666; }
+.docs-box { background: #f4f8f4; border: 1px solid #cfe3cf; border-radius: 8px; padding: 12px 20px; margin: 16px 0; }
+.docs-table { width: 100%; border-collapse: collapse; margin-bottom: 24px; font-size: 14px; }
+.docs-table th, .docs-table td { border: 1px solid #ddd; padding: 8px; text-align: left; vertical-align: top; }
+.docs-table th { background: #f0f0f0; }
+.docs-table pre, .docs-box pre { background: #272822; color: #f8f8f2; padding: 8px; border-radius: 4px; font-size: 12px; overflow-x: auto; margin: 6px 0 0; }
+.method { display: inline-block; padding: 2px 8px; border-radius: 4px; color: #fff; font-weight: bold; font-size: 12px; }
+.method-get { background: #2e7d32; }
+.method-post { background: #1565c0; }
+.method-put { background: #ef6c00; }
+.method-patch { background: #6a1b9a; }
+.method-delete { background: #c62828; }
+.lock { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid #b8860b; border-radius: 4px; color: #8a6d00; background: #fff8e1; font-size: 11px; }
+.resp { white-space: nowrap; }

@@ -6,11 +6,15 @@
  * PostgreSQL database using Sequelize. It serves:
  *   - EJS pages for people (browse, search, filter, add, edit, delete)
  *   - JSON API routes for code and Postman (full CRUD)
+ *   - /docs: an EJS page documenting every route, with the Postman collection
+ * API routes that change data need an API key (x-api-key header).
  * All input is validated on the server before it reaches the database.
  ******************************************************************************/
 
 const express = require("express");
 const path = require("path");
+const crypto = require("crypto");
+const API_ROUTES = require("./docs/api-routes");
 const { Op, fn, col } = require("sequelize");
 const sequelize = require("./config/database");
 const Product = require("./models/Product");
@@ -19,6 +23,7 @@ const Suggestion = require("./models/Suggestion");
 const app = express();
 const HTTP_PORT = process.env.PORT || 8080;
 
+app.set("trust proxy", 1); // correct http/https in /docs links when deployed behind a host
 app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
 
@@ -191,6 +196,34 @@ const toFormValues = (p) => ({
     ...p,
     ingredients: Array.isArray(p.ingredients) ? p.ingredients.join(", ") : p.ingredients || "",
 });
+
+// ---------------------------------------------------------------------------
+// API security (Phase 2 - in progress)
+// Routes that change data through the API need the header  x-api-key: <key>.
+// The key comes from API_KEY in .env (or the host's settings when deployed).
+// Reading data and sending a suggestion stay public.
+// ---------------------------------------------------------------------------
+const DEV_API_KEY = "nutricheck-dev-key";
+const API_KEY = process.env.API_KEY || DEV_API_KEY;
+
+/** Compares two strings in constant time, so the key can't be guessed by timing. */
+const sameKey = (a, b) => {
+    const x = Buffer.from(String(a));
+    const y = Buffer.from(String(b));
+    return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
+
+/** Middleware: lets the request through only with the right API key. */
+const requireApiKey = (req, res, next) => {
+    const key = req.get("x-api-key");
+    if (!key) {
+        return res.status(401).json({ error: "API key required. Send it in the x-api-key header." });
+    }
+    if (!sameKey(key, API_KEY)) {
+        return res.status(403).json({ error: "API key is not valid." });
+    }
+    next();
+};
 
 // ===========================================================================
 // HTML pages (EJS)
@@ -441,7 +474,7 @@ app.get("/api/products/:id", async (req, res, next) => {
 });
 
 // CREATE: POST /api/products with a JSON body
-app.post("/api/products", async (req, res, next) => {
+app.post("/api/products", requireApiKey, async (req, res, next) => {
     try {
         const { data, errors } = validateProduct(req.body || {});
         if (errors.length) return res.status(400).json({ error: "Validation failed", details: errors });
@@ -453,7 +486,7 @@ app.post("/api/products", async (req, res, next) => {
 });
 
 // UPDATE: PUT /api/products/:id with the fields to change
-app.put("/api/products/:id", async (req, res, next) => {
+app.put("/api/products/:id", requireApiKey, async (req, res, next) => {
     try {
         const product = await Product.findByPk(req.params.id);
         if (!product) return res.status(404).json({ error: `Product not found: ${req.params.id}` });
@@ -470,7 +503,7 @@ app.put("/api/products/:id", async (req, res, next) => {
 });
 
 // DELETE: DELETE /api/products/:id
-app.delete("/api/products/:id", async (req, res, next) => {
+app.delete("/api/products/:id", requireApiKey, async (req, res, next) => {
     try {
         const product = await Product.findByPk(req.params.id);
         if (!product) return res.status(404).json({ error: `Product not found: ${req.params.id}` });
@@ -521,7 +554,7 @@ app.post("/api/suggestions", async (req, res, next) => {
 });
 
 // UPDATE status: PATCH /api/suggestions/:id with { "status": "approved" } or "rejected"
-app.patch("/api/suggestions/:id", async (req, res, next) => {
+app.patch("/api/suggestions/:id", requireApiKey, async (req, res, next) => {
     try {
         const suggestion = await findSuggestion(req.params.id);
         if (!suggestion) return res.status(404).json({ error: `Suggestion not found: ${req.params.id}` });
@@ -544,7 +577,7 @@ app.patch("/api/suggestions/:id", async (req, res, next) => {
 });
 
 // DELETE a suggestion
-app.delete("/api/suggestions/:id", async (req, res, next) => {
+app.delete("/api/suggestions/:id", requireApiKey, async (req, res, next) => {
     try {
         const suggestion = await findSuggestion(req.params.id);
         if (!suggestion) return res.status(404).json({ error: `Suggestion not found: ${req.params.id}` });
@@ -553,6 +586,21 @@ app.delete("/api/suggestions/:id", async (req, res, next) => {
     } catch (err) {
         next(err);
     }
+});
+
+// ===========================================================================
+// API documentation (EJS) - every route, runnable in Postman
+// ===========================================================================
+
+// /docs: one page that documents all routes (built from docs/api-routes.js)
+app.get("/docs", (req, res) => {
+    const baseUrl = `${req.protocol}://${req.get("host")}`;
+    res.render("docs", { routes: API_ROUTES, baseUrl, usingDevKey: API_KEY === DEV_API_KEY });
+});
+
+// Download the Postman collection to import and run every route
+app.get("/docs/postman-collection.json", (req, res) => {
+    res.download(path.join(__dirname, "postman", "NutriCheck.postman_collection.json"), "NutriCheck.postman_collection.json");
 });
 
 // ===========================================================================
@@ -587,6 +635,7 @@ sequelize
     .then(() => Suggestion.sync()) // creates the suggestions table the first time (keeps existing data)
     .then(() => {
         console.log("Connected to Neon PostgreSQL.");
+        if (API_KEY === DEV_API_KEY) console.log("Note: using the development API key. Set API_KEY in .env before deploying.");
         app.listen(HTTP_PORT, () => console.log(`NutriCheck running at http://localhost:${HTTP_PORT}`));
     })
     .catch((err) => {

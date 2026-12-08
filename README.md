@@ -10,6 +10,7 @@ NutriCheck helps students and families compare grocery products by their **Nutri
 - **Part 2:** Express backend that read a local JSON file, with EJS pages and a search form
 - **Part 3:** the data now lives in **Neon PostgreSQL**. Every route reads and writes the database through **Sequelize**, and users can **create, read, update and delete** products, with server-side validation.
 - **New: Suggestion box.** Visitors can suggest products they want added, with nutrition values. Each suggestion is reviewed: **approving** it automatically adds it to the products table.
+- **Phase 2 (in progress):** an EJS page at **`/docs`** documenting every route, with the Postman collection to download and run; **API key security** for the API routes that change data; and **deployment preparation**. See [section 9](#9-phase-2-work-in-progress).
 
 ---
 
@@ -23,9 +24,10 @@ Create a file called `.env` in the project folder (copy `.env.example`) and past
 
 ```
 DATABASE_URL=postgresql://USER:PASSWORD@HOST.neon.tech/neondb?sslmode=require
+API_KEY=a-long-random-value
 ```
 
-`.env` is listed in `.gitignore`, so the password is never uploaded to GitHub.
+`API_KEY` protects the API routes that change data (see 4.3). If it is left out, the server uses the development key `nutricheck-dev-key` and prints a note. `.env` is listed in `.gitignore`, so the password is never uploaded to GitHub.
 
 Load the data into Neon (only needed once, or to reset the table):
 
@@ -51,6 +53,7 @@ nutricheck/
 ├── config/database.js         ← Sequelize connection to Neon (reads DATABASE_URL from .env)
 ├── models/Product.js          ← Sequelize model for the "products" table
 ├── models/Suggestion.js       ← Sequelize model for the "suggestions" table
+├── docs/api-routes.js         ← Phase 2: the route list shown on the /docs page
 ├── scripts/
 │   ├── prepare-data.js        ← Part 2: cleans the raw Open Food Facts export
 │   └── import-to-neon.js      ← Part 3: copies data/products.json into Neon
@@ -61,9 +64,10 @@ nutricheck/
 │   ├── index.ejs, products.ejs, product.ejs, product-form.ejs
 │   ├── suggestions.ejs, suggestion-form.ejs
 │   ├── search.ejs, 404.ejs, error.ejs
+│   ├── docs.ejs               ← Phase 2: routes and API documentation page
 ├── public/                    ← style.css, placeholder.svg
 ├── postman/NutriCheck.postman_collection.json
-├── .env.example               ← template for the connection string
+├── .env.example               ← template for DATABASE_URL, API_KEY and PORT
 └── package.json
 ```
 
@@ -138,7 +142,9 @@ HTML forms can only send GET or POST, so the page routes use **POST** for edit a
 
 ### 4.2 JSON API
 
-Base URL: `http://localhost:8080`
+Base URL: `http://localhost:8080` · Full documentation page: **http://localhost:8080/docs**
+
+Routes marked 🔑 need the `x-api-key` header (401 if missing, 403 if wrong).
 
 | Method | Route | Success | Errors |
 |---|---|---|---|
@@ -146,17 +152,26 @@ Base URL: `http://localhost:8080`
 | GET | `/api/products?grade=a&group=Beverages` | 200, filtered list | |
 | GET | `/api/products/:id` | 200, one product | 404 `{ error }` |
 | GET | `/api/search?keyword=quaker` | 200 `{ keyword, count, results }` | 400 if keyword is missing |
-| POST | `/api/products` | 201 `{ message, product }` | 400 `{ error, details[] }` |
-| PUT | `/api/products/:id` | 200 `{ message, product }` | 400 validation, 404 not found |
-| DELETE | `/api/products/:id` | 200 `{ message, id }` | 404 not found |
+| POST | 🔑 `/api/products` | 201 `{ message, product }` | 400 `{ error, details[] }` |
+| PUT | 🔑 `/api/products/:id` | 200 `{ message, product }` | 400 validation, 404 not found |
+| DELETE | 🔑 `/api/products/:id` | 200 `{ message, id }` | 404 not found |
 | GET | `/api/suggestions?status=pending` | 200 `{ count, suggestions }` | 400 if status is not valid |
 | GET | `/api/suggestions/:id` | 200, one suggestion | 404 |
 | POST | `/api/suggestions` | 201 `{ message, suggestion }` (status "pending") | 400 validation |
-| PATCH | `/api/suggestions/:id` with `{ "status": "approved" }` or `"rejected"` | 200 (approved also returns the new `product`) | 400 bad status, 404 not found, 409 already reviewed |
-| DELETE | `/api/suggestions/:id` | 200 | 404 |
+| PATCH | 🔑 `/api/suggestions/:id` with `{ "status": "approved" }` or `"rejected"` | 200 (approved also returns the new `product`) | 400 bad status, 404 not found, 409 already reviewed |
+| DELETE | 🔑 `/api/suggestions/:id` | 200 | 404 |
 | any | unknown `/api/...` route | | 404 `{ error }` |
 
-**Create example:** `POST /api/products`
+### 4.3 Security: API key
+
+Reading data and sending a suggestion are public. Creating, updating and deleting products, and approving, rejecting or deleting suggestions through the API, need the header `x-api-key`. The `requireApiKey` middleware in `server.js` checks it before the route runs:
+
+- no header → **401** `{ "error": "API key required. Send it in the x-api-key header." }`
+- wrong key → **403** `{ "error": "API key is not valid." }`
+
+The key lives in `.env` (`API_KEY`) locally and in the host's environment settings when deployed, never in GitHub. In Postman it is the collection variable `apiKey`, sent on every request by the collection's **Authorization** tab (type API Key).
+
+**Create example:** `POST /api/products` (with header `x-api-key: nutricheck-dev-key`)
 
 ```json
 {
@@ -224,7 +239,7 @@ Other error handling:
 
 ## 6. Testing (Postman)
 
-Import `postman/NutriCheck.postman_collection.json` into Postman, start the server, then click **Run collection**. Run it in order: the Create request saves the new id, and the Update and Delete requests use it.
+Import `postman/NutriCheck.postman_collection.json` into Postman (or download it from **/docs**), start the server, check the collection variables `baseUrl` and `apiKey`, then click **Run collection**. Run it in order: the Create request saves the new id, and the Update and Delete requests use it. From a terminal: `npm test` (runs it with newman).
 
 | Folder | Requests |
 |---|---|
@@ -234,9 +249,11 @@ Import `postman/NutriCheck.postman_collection.json` into Postman, start the serv
 | 4. Update | update new product (200), check it was saved, invalid data (400), not found (404) |
 | 5. Delete | delete new product (200), check it is gone (404), not found (404) |
 | 6. Suggestion box | suggest (201), invalid suggestion (400), list, filter pending, invalid filter (400), get one, not found (404), approve (200 + new product), check product exists, approve again (409), invalid status (400), delete (200), delete again (404), clean-up |
-| 7. Other errors | unknown API route (404) |
+| 7. Security (API key) | create without a key (401), create with a wrong key (403), delete without a key (401), check the product was not deleted, approve a suggestion without a key (401), reading stays public (200) |
+| 8. Other errors | unknown API route (404) |
+| 9. Documentation | `/docs` page (200, HTML, lists the routes), download the collection (200) |
 
-**Result:** 35 requests, 69 assertions, **0 failures**. The collection removes the test data it creates, so the database ends with the same 195 products.
+**Result (Phase 2):** 43 requests, 83 assertions, **0 failures**. (Phase 1: 35 requests, 69 assertions.) The collection removes the test data it creates, so the database ends with the same 195 products.
 
 Screenshots of the Postman run and the matching rows in the Neon table editor are in the `screenshots/` folder.
 
@@ -244,7 +261,7 @@ Screenshots of the Postman run and the matching rows in the Neon table editor ar
 
 ## 7. Known limitation
 
-Anyone can approve, edit or delete right now, because there are no user accounts yet. Part 4 (security) will add login, so that only admins can approve suggestions or change products.
+The API routes that change data are now protected by an API key, but the **web pages** (add, edit, delete, approve) are still open to anyone, because there are no user accounts yet. Part 4 (security) will add login, so that only admins can use those pages.
 
 ---
 
@@ -254,5 +271,19 @@ Anyone can approve, edit or delete right now, because there are no user accounts
 |---|---|
 | Emmanuel Okonkwo | Neon setup, Sequelize model, data import, read and search routes, update |
 | Obioma Fortune | Add product form, delete, suggestion box testing, validation testing, Postman collection, screenshots |
+
+---
+
+## 9. Phase 2 work in progress
+
+| Item | Status | Where |
+|---|---|---|
+| Routes documentation page (EJS) | Working, still being extended | `/docs`, `views/docs.ejs`, `docs/api-routes.js` |
+| Every route runnable in Postman | Working: collection downloadable from `/docs` | `postman/NutriCheck.postman_collection.json` |
+| Add data through Postman | Working (POST/PUT with the API key) | Postman folders 3, 4, 6 |
+| Postman security (API key) | Working for the API; pages still open until Part 4 | `requireApiKey` in `server.js`, Postman folder 7 |
+| Deployment | Prepared, not deployed yet | `.env.example`, `"start"` script, `PORT` setting |
+
+**Deployment plan (Render):** connect the GitHub repo → build command `npm install` → start command `npm start` → add environment variables `DATABASE_URL` (Neon) and `API_KEY` → deploy, then run the Postman collection with `baseUrl` set to the live URL.
 
 Data: [Open Food Facts](https://world.openfoodfacts.org) (Open Database License).

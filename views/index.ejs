@@ -12,11 +12,12 @@
     <li><a href="/suggestions">/suggestions</a> – suggestion box: approve or reject suggestions</li>
 </ul>
 <h2>JSON API</h2>
+<p>Full documentation of every route, with the Postman collection: <a href="/docs">/docs</a>. Routes that change data need an API key (x-api-key header).</p>
 <ul>
     <li><a href="/api/products">GET /api/products</a> – all products (filters: <a href="/api/products?grade=a">?grade=a</a>, ?group=Beverages)</li>
     <li><a href="/api/products/nc-001">GET /api/products/nc-001</a> – one product</li>
     <li><a href="/api/search?keyword=quaker">GET /api/search?keyword=quaker</a> – search by name or brand</li>
     <li><a href="/api/suggestions">GET /api/suggestions</a> – suggestions (POST to suggest, PATCH to approve/reject, DELETE to remove)</li>
-    <li>POST /api/products – create · PUT /api/products/:id – update · DELETE /api/products/:id – delete (use Postman)</li>
+    <li>POST /api/products – create · PUT /api/products/:id – update · DELETE /api/products/:id – delete (use Postman, with the API key)</li>
 </ul>
 <%- include("footer") %>
