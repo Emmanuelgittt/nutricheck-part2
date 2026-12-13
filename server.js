@@ -72,7 +72,30 @@ const getFoodGroups = async () => {
 const readFilters = (query, foodGroups) => ({
     group: typeof query.group === "string" && foodGroups.includes(query.group) ? query.group : "",
     grade: typeof query.grade === "string" && GRADES.includes(query.grade) ? query.grade : "",
+    sort: typeof query.sort === "string" && SORTS[query.sort] ? query.sort : "name",
 });
+
+/** Sort options for the products page and /api/products (?sort=). */
+const SORTS = {
+    name: { label: "Name (A–Z)", order: [["name", "ASC"]] },
+    grade: { label: "Nutri-Score (A first)", order: [["nutriScore", "ASC NULLS LAST"], ["name", "ASC"]] },
+    calories: { label: "Calories (lowest first)", order: [["calories", "ASC NULLS LAST"], ["name", "ASC"]] },
+    sugars: { label: "Sugar (lowest first)", order: [["sugars", "ASC NULLS LAST"], ["name", "ASC"]] },
+};
+
+/**
+ * Checks if another product already uses this barcode.
+ * Returns that product, or null. exceptId skips the product being edited.
+ */
+const findBarcodeOwner = async (barcode, exceptId) => {
+    if (!barcode) return null;
+    const where = { barcode };
+    if (exceptId) where.id = { [Op.ne]: exceptId };
+    return Product.findOne({ where });
+};
+
+const barcodeMessage = (barcode, owner) =>
+    `Barcode ${barcode} is already used by "${owner.name}" (${owner.id}).`;
 
 /** Creates the next id, e.g. nc-196, by looking at the highest id in the table. */
 const nextProductId = async () => {
@@ -110,6 +133,9 @@ const validateProduct = (input) => {
     if (!name) errors.push("Product name is required.");
     else if (name.length > 200) errors.push("Product name must be 200 characters or less.");
 
+    const barcode = text(input.barcode);
+    if (barcode && !/^\d{8,14}$/.test(barcode)) errors.push("Barcode must be 8 to 14 digits (numbers only).");
+
     const brand = text(input.brand);
     if (brand.length > 200) errors.push("Brand must be 200 characters or less.");
 
@@ -145,6 +171,7 @@ const validateProduct = (input) => {
 
     const data = {
         name,
+        barcode: barcode || null,
         brand: brand || null,
         quantity: quantity || null,
         foodGroup: foodGroup || null,
@@ -198,6 +225,22 @@ const toFormValues = (p) => ({
 });
 
 // ---------------------------------------------------------------------------
+// Database start-up
+// Connect once and make sure the suggestions table exists. Every request waits
+// for this, so it also works on Vercel, where there is no start-up step.
+// ---------------------------------------------------------------------------
+let dbReady = sequelize.authenticate().then(() => Suggestion.sync()); // sync keeps existing data
+dbReady.catch(() => {}); // the error is handled below (locally) or per request (Vercel)
+
+app.use((req, res, next) => {
+    dbReady.then(() => next()).catch((err) => {
+        dbReady = sequelize.authenticate().then(() => Suggestion.sync()); // try again on the next request
+        dbReady.catch(() => {});
+        next(err);
+    });
+});
+
+// ---------------------------------------------------------------------------
 // API security (Phase 2 - in progress)
 // Routes that change data through the API need the header  x-api-key: <key>.
 // The key comes from API_KEY in .env (or the host's settings when deployed).
@@ -243,14 +286,14 @@ app.get("/", async (req, res, next) => {
 app.get("/products", async (req, res, next) => {
     try {
         const foodGroups = await getFoodGroups();
-        const { group, grade } = readFilters(req.query, foodGroups);
+        const { group, grade, sort } = readFilters(req.query, foodGroups);
         const products = await Product.findAll({
             where: buildWhere({ group, grade }),
-            order: [["name", "ASC"]],
+            order: SORTS[sort].order,
         });
         const total = await Product.count();
         res.render("products", {
-            products, total, foodGroups, group, grade,
+            products, total, foodGroups, group, grade, sort, sorts: SORTS,
             message: req.query.deleted ? `"${req.query.deleted}" was deleted.` : null,
         });
     } catch (err) {
@@ -269,6 +312,12 @@ app.post("/products/add", async (req, res, next) => {
         const { data, errors } = validateProduct(req.body);
         if (errors.length) {
             return res.status(400).render("product-form", { mode: "add", values: req.body, errors });
+        }
+        const owner = await findBarcodeOwner(data.barcode);
+        if (owner) {
+            return res.status(409).render("product-form", {
+                mode: "add", values: req.body, errors: [barcodeMessage(data.barcode, owner)],
+            });
         }
         const product = await Product.create({ id: await nextProductId(), ...data });
         res.redirect(`/products/${product.id}?created=1`);
@@ -309,6 +358,12 @@ app.post("/products/:id/edit", async (req, res, next) => {
         if (errors.length) {
             return res.status(400).render("product-form", {
                 mode: "edit", values: { ...req.body, id: product.id }, errors,
+            });
+        }
+        const owner = await findBarcodeOwner(data.barcode, product.id);
+        if (owner) {
+            return res.status(409).render("product-form", {
+                mode: "edit", values: { ...req.body, id: product.id }, errors: [barcodeMessage(data.barcode, owner)],
             });
         }
         await product.update(data);
@@ -441,7 +496,12 @@ app.get("/api/products", async (req, res, next) => {
             return res.status(400).json({ error: "grade must be a, b, c, d or e." });
         }
         const group = typeof req.query.group === "string" ? req.query.group.trim() : "";
-        const products = await Product.findAll({ where: buildWhere({ group, grade }), order: [["id", "ASC"]] });
+        const sort = typeof req.query.sort === "string" ? req.query.sort : "";
+        if (sort && !SORTS[sort]) {
+            return res.status(400).json({ error: `sort must be one of: ${Object.keys(SORTS).join(", ")}.` });
+        }
+        const order = sort ? SORTS[sort].order : [["id", "ASC"]];
+        const products = await Product.findAll({ where: buildWhere({ group, grade }), order });
         res.json({ count: products.length, products });
     } catch (err) {
         next(err);
@@ -478,6 +538,8 @@ app.post("/api/products", requireApiKey, async (req, res, next) => {
     try {
         const { data, errors } = validateProduct(req.body || {});
         if (errors.length) return res.status(400).json({ error: "Validation failed", details: errors });
+        const owner = await findBarcodeOwner(data.barcode);
+        if (owner) return res.status(409).json({ error: "Duplicate barcode", details: [barcodeMessage(data.barcode, owner)] });
         const product = await Product.create({ id: await nextProductId(), ...data });
         res.status(201).json({ message: "Product created", product });
     } catch (err) {
@@ -494,6 +556,8 @@ app.put("/api/products/:id", requireApiKey, async (req, res, next) => {
         const merged = { ...product.toJSON(), ...(req.body || {}) };
         const { data, errors } = validateProduct(merged);
         if (errors.length) return res.status(400).json({ error: "Validation failed", details: errors });
+        const owner = await findBarcodeOwner(data.barcode, product.id);
+        if (owner) return res.status(409).json({ error: "Duplicate barcode", details: [barcodeMessage(data.barcode, owner)] });
         if (req.body && req.body.image === undefined) data.imageSmall = product.imageSmall; // keep existing thumbnail
         await product.update(data);
         res.json({ message: "Product updated", product });
@@ -627,18 +691,23 @@ app.use((err, req, res, next) => {
 });
 
 // ===========================================================================
-// Start: connect to Neon first, then listen
+// Start
+// Locally: connect to Neon, then listen on HTTP_PORT.
+// On Vercel: there is no app.listen - Vercel imports this file and calls the
+// exported app for each request (see vercel.json).
 // ===========================================================================
 
-sequelize
-    .authenticate()
-    .then(() => Suggestion.sync()) // creates the suggestions table the first time (keeps existing data)
-    .then(() => {
-        console.log("Connected to Neon PostgreSQL.");
-        if (API_KEY === DEV_API_KEY) console.log("Note: using the development API key. Set API_KEY in .env before deploying.");
-        app.listen(HTTP_PORT, () => console.log(`NutriCheck running at http://localhost:${HTTP_PORT}`));
-    })
-    .catch((err) => {
-        console.error("Could not connect to the database:", err.message);
-        process.exit(1);
-    });
+if (require.main === module) {
+    dbReady
+        .then(() => {
+            console.log("Connected to Neon PostgreSQL.");
+            if (API_KEY === DEV_API_KEY) console.log("Note: using the development API key. Set API_KEY in .env before deploying.");
+            app.listen(HTTP_PORT, () => console.log(`NutriCheck running at http://localhost:${HTTP_PORT}`));
+        })
+        .catch((err) => {
+            console.error("Could not connect to the database:", err.message);
+            process.exit(1);
+        });
+}
+
+module.exports = app;

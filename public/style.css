@@ -64,3 +64,4 @@ table.suggestions th { background: #eee; }
 .method-delete { background: #c62828; }
 .lock { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid #b8860b; border-radius: 4px; color: #8a6d00; background: #fff8e1; font-size: 11px; }
 .resp { white-space: nowrap; }
+.docs-table details summary { cursor: pointer; color: #2e7d32; margin-top: 6px; }

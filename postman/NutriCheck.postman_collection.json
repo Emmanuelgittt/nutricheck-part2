@@ -28,6 +28,10 @@
     {
       "key": "apiKey",
       "value": "nutricheck-dev-key"
+    },
+    {
+      "key": "existingBarcode",
+      "value": ""
     }
   ],
   "item": [
@@ -176,6 +180,78 @@
           }
         },
         {
+          "name": "Sort by Nutri-Score (A first)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "const list = pm.response.json().products;",
+                  "pm.test(\"First product is grade A\", () => pm.expect(list[0].nutriScore).to.eql(\"a\"));",
+                  "pm.test(\"Last graded product is not before an A\", () => { const graded = list.filter(p => p.nutriScore); pm.expect(graded[graded.length-1].nutriScore >= graded[0].nutriScore).to.be.true; });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products?sort=grade",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "products"
+              ],
+              "query": [
+                {
+                  "key": "sort",
+                  "value": "grade"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Invalid sort option (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Error lists the sort options\", () => pm.expect(pm.response.json().error).to.include(\"grade\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products?sort=price",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "products"
+              ],
+              "query": [
+                {
+                  "key": "sort",
+                  "value": "price"
+                }
+              ]
+            }
+          }
+        },
+        {
           "name": "Get one product by id",
           "event": [
             {
@@ -186,7 +262,8 @@
                   "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
                   "const p = pm.response.json();",
                   "pm.test(\"Returns the requested product\", () => pm.expect(p.id).to.eql(pm.collectionVariables.get(\"productId\")));",
-                  "pm.test(\"Has a name\", () => pm.expect(p.name).to.be.a(\"string\").and.not.empty);"
+                  "pm.test(\"Has a name\", () => pm.expect(p.name).to.be.a(\"string\").and.not.empty);",
+                  "pm.collectionVariables.set(\"existingBarcode\", p.barcode); // used by the duplicate-barcode tests"
                 ]
               }
             }
@@ -532,6 +609,82 @@
               }
             }
           }
+        },
+        {
+          "name": "Create with a duplicate barcode (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Says the barcode is already used\", () => pm.expect(pm.response.json().details[0]).to.include(\"already used\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/products",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "products"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Duplicate Barcode Test\",\n  \"barcode\": \"{{existingBarcode}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Create with an invalid barcode (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Explains the barcode rule\", () => pm.expect(pm.response.json().details.join(\" \")).to.include(\"8 to 14 digits\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/products",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "products"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Bad Barcode Test\",\n  \"barcode\": \"12ab\"\n}"
+            }
+          }
         }
       ]
     },
@@ -659,6 +812,45 @@
               }
             },
             "description": ""
+          }
+        },
+        {
+          "name": "Update to a duplicate barcode (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Says the barcode is already used\", () => pm.expect(pm.response.json().details[0]).to.include(\"already used\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/{{createdId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "products",
+                "{{createdId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"barcode\": \"{{existingBarcode}}\"\n}"
+            }
           }
         },
         {

@@ -3,6 +3,7 @@
 **Team NutriCheck:** Emmanuel Okonkwo (121127252), Obioma Fortune (111118261)
 **Course:** WEB700 – Web Programming, Seneca Polytechnic
 **Trello:** https://trello.com/b/JjHscnz0/nutricheck-part-2
+**Live site (Vercel):** DEPLOYED_URL · **API docs:** DEPLOYED_URL/docs
 
 NutriCheck helps students and families compare grocery products by their **Nutri-Score (A to E)**, calories and sugar.
 
@@ -10,7 +11,8 @@ NutriCheck helps students and families compare grocery products by their **Nutri
 - **Part 2:** Express backend that read a local JSON file, with EJS pages and a search form
 - **Part 3:** the data now lives in **Neon PostgreSQL**. Every route reads and writes the database through **Sequelize**, and users can **create, read, update and delete** products, with server-side validation.
 - **New: Suggestion box.** Visitors can suggest products they want added, with nutrition values. Each suggestion is reviewed: **approving** it automatically adds it to the products table.
-- **Phase 2 (in progress):** an EJS page at **`/docs`** documenting every route, with the Postman collection to download and run; **API key security** for the API routes that change data; and **deployment preparation**. See [section 9](#9-phase-2-work-in-progress).
+- **Phase 2:** an EJS page at **`/docs`** documenting every route (with example responses) and the Postman collection to download and run; **API key security** for the API routes that change data.
+- **Final phase:** **deployed on Vercel** (section 9), Postman environments for local and live testing, **sorting** (Nutri-Score, calories, sugar, name), and a **duplicate barcode check**.
 
 ---
 
@@ -66,7 +68,11 @@ nutricheck/
 │   ├── search.ejs, 404.ejs, error.ejs
 │   ├── docs.ejs               ← Phase 2: routes and API documentation page
 ├── public/                    ← style.css, placeholder.svg
-├── postman/NutriCheck.postman_collection.json
+├── postman/
+│   ├── NutriCheck.postman_collection.json         ← 48 requests with tests
+│   ├── NutriCheck-local.postman_environment.json  ← localhost + dev key
+│   └── NutriCheck-production.postman_environment.json ← live Vercel URL
+├── vercel.json                ← Vercel deployment settings
 ├── .env.example               ← template for DATABASE_URL, API_KEY and PORT
 └── package.json
 ```
@@ -121,16 +127,15 @@ nutricheck/
 | Method | Route | What it does | Database query |
 |---|---|---|---|
 | GET | `/` | Home page with the product count | `Product.count()` |
-| GET | `/products` | All products as cards. Filters: `?group=` and `?grade=` | `Product.findAll({ where, order })` |
+| GET | `/products` | All products as cards. Filters: `?group=`, `?grade=`; sort: `?sort=name\|grade\|calories\|sugars` | `Product.findAll({ where, order })` |
 | GET | `/products/add` | Form to add a product | – |
-| POST | `/products/add` | Validates the form, then saves | `Product.create()` → redirect to the new product |
+| POST | `/products/add` | Validates the form, checks the barcode is not already used (409), then saves | `Product.findOne({ where: { barcode } })`, `Product.create()` → redirect |
 | GET | `/products/:id` | Product details with Edit and Delete buttons | `Product.findByPk(id)` (404 page if not found) |
 | GET | `/products/:id/edit` | Edit form filled with current values | `Product.findByPk(id)` |
 | POST | `/products/:id/edit` | Validates, then saves changes | `product.update()` → redirect |
 | POST | `/products/:id/delete` | Deletes after a confirmation | `product.destroy()` → redirect to `/products` |
 | GET | `/search` | Search form | – |
 | POST | `/search` | Searches name and brand | `Product.findAll` with `ILIKE` |
-
 | GET | `/suggestions/new` | Suggestion form | – |
 | POST | `/suggestions` | Validates, then saves with status "pending" | `Suggestion.create()` → redirect |
 | GET | `/suggestions` | Suggestion box list. Filter: `?status=pending` | `Suggestion.findAll({ where, order })` |
@@ -142,18 +147,18 @@ HTML forms can only send GET or POST, so the page routes use **POST** for edit a
 
 ### 4.2 JSON API
 
-Base URL: `http://localhost:8080` · Full documentation page: **http://localhost:8080/docs**
+Base URL: `http://localhost:8080` locally, or DEPLOYED_URL live · Full documentation page: **`/docs`**
 
 Routes marked 🔑 need the `x-api-key` header (401 if missing, 403 if wrong).
 
 | Method | Route | Success | Errors |
 |---|---|---|---|
 | GET | `/api/products` | 200 `{ count, products }` | 400 if `grade` is not a–e |
-| GET | `/api/products?grade=a&group=Beverages` | 200, filtered list | |
+| GET | `/api/products?grade=a&group=Beverages&sort=calories` | 200, filtered and sorted list | 400 if `sort` is not name, grade, calories or sugars |
 | GET | `/api/products/:id` | 200, one product | 404 `{ error }` |
 | GET | `/api/search?keyword=quaker` | 200 `{ keyword, count, results }` | 400 if keyword is missing |
-| POST | 🔑 `/api/products` | 201 `{ message, product }` | 400 `{ error, details[] }` |
-| PUT | 🔑 `/api/products/:id` | 200 `{ message, product }` | 400 validation, 404 not found |
+| POST | 🔑 `/api/products` | 201 `{ message, product }` | 400 `{ error, details[] }`, 409 duplicate barcode |
+| PUT | 🔑 `/api/products/:id` | 200 `{ message, product }` | 400 validation, 404 not found, 409 duplicate barcode |
 | DELETE | 🔑 `/api/products/:id` | 200 `{ message, id }` | 404 not found |
 | GET | `/api/suggestions?status=pending` | 200 `{ count, suggestions }` | 400 if status is not valid |
 | GET | `/api/suggestions/:id` | 200, one suggestion | 404 |
@@ -220,6 +225,7 @@ Response `201 Created`:
 The same `validateProduct()` function checks data from both the HTML forms and the API, before anything is saved:
 
 - **name** is required, max 200 characters
+- **barcode** must be 8–14 digits, and **unique**: a barcode already used by another product gives **409** with the name of that product
 - **brand** max 200, **quantity** max 50, **foodGroup** max 100 characters
 - **nutriScore** must be A–E (any case) or empty
 - **novaGroup** must be a whole number from 1 to 4
@@ -233,27 +239,33 @@ Other error handling:
 - a broken JSON body returns **400** "Request body is not valid JSON."
 - unknown pages show the **404 page**, and unknown `/api` routes return **404 JSON**
 - database errors are caught and return a **500** message instead of crashing
-- the server only starts after it connects to the database
+- every request waits until the database connection is ready (locally the server only starts after it connects)
 
 ---
 
 ## 6. Testing (Postman)
 
-Import `postman/NutriCheck.postman_collection.json` into Postman (or download it from **/docs**), start the server, check the collection variables `baseUrl` and `apiKey`, then click **Run collection**. Run it in order: the Create request saves the new id, and the Update and Delete requests use it. From a terminal: `npm test` (runs it with newman).
+Import `postman/NutriCheck.postman_collection.json` into Postman (or download it from **/docs**), and import an environment from the `postman/` folder:
+
+- `NutriCheck-local.postman_environment.json` → `http://localhost:8080` with the development key
+- `NutriCheck-production.postman_environment.json` → the live Vercel URL; paste the real `API_KEY` into `apiKey`
+
+Select the environment, then click **Run collection**. Run it in order: the Create request saves the new id, and the Update and Delete requests use it. From a terminal: `npm test` (local), or for the live site:
+`npx newman run postman/NutriCheck.postman_collection.json -e postman/NutriCheck-production.postman_environment.json --env-var "apiKey=<the real key>"`
 
 | Folder | Requests |
 |---|---|
-| 1. Read | all products, filter by grade, filter by group, invalid grade (400), one product, not found (404) |
+| 1. Read | all products, filter by grade, filter by group, invalid grade (400), sort by Nutri-Score, invalid sort (400), one product, not found (404) |
 | 2. Search | search by keyword, no results, missing keyword (400) |
-| 3. Create | valid product (201), invalid data (400), missing name (400), broken JSON (400) |
-| 4. Update | update new product (200), check it was saved, invalid data (400), not found (404) |
+| 3. Create | valid product (201), invalid data (400), missing name (400), broken JSON (400), duplicate barcode (409), invalid barcode (400) |
+| 4. Update | update new product (200), check it was saved, invalid data (400), duplicate barcode (409), not found (404) |
 | 5. Delete | delete new product (200), check it is gone (404), not found (404) |
 | 6. Suggestion box | suggest (201), invalid suggestion (400), list, filter pending, invalid filter (400), get one, not found (404), approve (200 + new product), check product exists, approve again (409), invalid status (400), delete (200), delete again (404), clean-up |
 | 7. Security (API key) | create without a key (401), create with a wrong key (403), delete without a key (401), check the product was not deleted, approve a suggestion without a key (401), reading stays public (200) |
 | 8. Other errors | unknown API route (404) |
 | 9. Documentation | `/docs` page (200, HTML, lists the routes), download the collection (200) |
 
-**Result (Phase 2):** 43 requests, 83 assertions, **0 failures**. (Phase 1: 35 requests, 69 assertions.) The collection removes the test data it creates, so the database ends with the same 195 products.
+**Result (final):** 48 requests, 94 assertions, **0 failures**, locally and on the live Vercel site. (Phase 1: 35 / 69, Phase 2: 43 / 83.) The collection removes the test data it creates, so the database ends with the same 195 products.
 
 Screenshots of the Postman run and the matching rows in the Neon table editor are in the `screenshots/` folder.
 
@@ -274,16 +286,30 @@ The API routes that change data are now protected by an API key, but the **web p
 
 ---
 
-## 9. Phase 2 work in progress
+## 9. Deployment (Vercel)
 
-| Item | Status | Where |
-|---|---|---|
-| Routes documentation page (EJS) | Working, still being extended | `/docs`, `views/docs.ejs`, `docs/api-routes.js` |
-| Every route runnable in Postman | Working: collection downloadable from `/docs` | `postman/NutriCheck.postman_collection.json` |
-| Add data through Postman | Working (POST/PUT with the API key) | Postman folders 3, 4, 6 |
-| Postman security (API key) | Working for the API; pages still open until Part 4 | `requireApiKey` in `server.js`, Postman folder 7 |
-| Deployment | Prepared, not deployed yet | `.env.example`, `"start"` script, `PORT` setting |
+**Live site:** DEPLOYED_URL
 
-**Deployment plan (Render):** connect the GitHub repo → build command `npm install` → start command `npm start` → add environment variables `DATABASE_URL` (Neon) and `API_KEY` → deploy, then run the Postman collection with `baseUrl` set to the live URL.
+The app runs on **Vercel** as a serverless function and uses the same **Neon PostgreSQL** database, so the live site never reads the local JSON file.
+
+How it is set up:
+
+1. `vercel.json` sends every request to `server.js` (built with `@vercel/node`) and includes the `views/`, `public/`, `docs/` and `postman/` folders.
+2. `server.js` **exports the app** (`module.exports = app`). It only calls `app.listen()` when run locally with `node server.js`; on Vercel, Vercel calls the app for each request.
+3. A small middleware waits for the database connection (`sequelize.authenticate()` + `Suggestion.sync()`) before any route runs, because a serverless function has no start-up step.
+4. `config/database.js` loads `pg` directly (`dialectModule`) so Vercel bundles it, and uses a small connection pool.
+5. **Environment variables** are set in Vercel → Project → Settings → Environment Variables, never in GitHub:
+   - `DATABASE_URL` – the Neon connection string
+   - `API_KEY` – a long random secret for the protected API routes
+
+To deploy: Vercel → **Add New → Project** → import the GitHub repo → add the two environment variables → **Deploy**. Every push to `main` deploys again automatically.
+
+---
+
+## 10. Still to do (Part 4)
+
+- **Login / admin accounts** so only admins can use the add, edit, delete and approve pages (the API is already protected by the key)
+- Paging for long product lists
+- Uploading product images instead of pasting a link
 
 Data: [Open Food Facts](https://world.openfoodfacts.org) (Open Database License).

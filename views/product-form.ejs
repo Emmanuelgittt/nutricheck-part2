@@ -12,6 +12,9 @@
     <label>Product name *
         <input type="text" name="name" value="<%= values.name || '' %>" maxlength="200">
     </label>
+    <label>Barcode (8–14 digits, must be unique)
+        <input type="text" name="barcode" value="<%= values.barcode || '' %>" maxlength="14" inputmode="numeric">
+    </label>
     <label>Brand
         <input type="text" name="brand" value="<%= values.brand || '' %>" maxlength="200">
     </label>

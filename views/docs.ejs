@@ -1,13 +1,13 @@
 <%- include("header", { title: "API Documentation" }) %>
 <h1>NutriCheck Routes &amp; API Documentation</h1>
-<p class="muted">Work in progress (Part 3, Phase 2). Every API route below is also a request in our Postman collection, so it can be run and tested in Postman.</p>
+<p class="muted">Every API route below is also a request in our Postman collection, so it can be run and tested in Postman, locally or on the live Vercel site. Click "Example response" to see what a route sends back.</p>
 
 <section class="docs-box">
     <h2>Run every route in Postman</h2>
     <ol>
         <li><a class="button" href="/docs/postman-collection.json">Download the Postman collection</a></li>
         <li>In Postman: <strong>Import</strong> &rarr; choose the downloaded file.</li>
-        <li>Open the collection's <strong>Variables</strong> tab: set <code>baseUrl</code> to <code><%= baseUrl %></code> and <code>apiKey</code> to our API key.</li>
+        <li>Pick an environment: <strong>NutriCheck – Local</strong> (localhost) or <strong>NutriCheck – Production</strong> (this site, <code><%= baseUrl %></code>). Both files are in the <code>postman/</code> folder on GitHub. Or set <code>baseUrl</code> and <code>apiKey</code> in the collection's <strong>Variables</strong> tab.</li>
         <li>Click <strong>Run collection</strong> (or from a terminal: <code>npx newman run postman/NutriCheck.postman_collection.json</code>).</li>
     </ol>
     <p>The collection adds test data and deletes it again at the end, so the database is left as it was.</p>
@@ -18,7 +18,7 @@
     <p>Anyone can <strong>read</strong> products and <strong>send a suggestion</strong>. Routes that <strong>change data</strong> (marked <span class="lock">key</span>) need the header:</p>
     <pre>x-api-key: &lt;our API key&gt;</pre>
     <p>No key &rarr; <strong>401</strong>. Wrong key &rarr; <strong>403</strong>. The key is stored in <code>.env</code> as <code>API_KEY</code> (and in the host's settings when deployed), never in GitHub. In Postman it is the <code>apiKey</code> variable, sent automatically by the collection's Authorization settings.</p>
-    <% if (usingDevKey) { %><p class="muted">This server is using the development key. A real key will be set for deployment.</p><% } %>
+    <% if (usingDevKey) { %><p class="muted">This server is using the development key (local testing). The deployed site uses its own secret key.</p><% } %>
 </section>
 
 <% routes.forEach(function (group) { %>
@@ -38,7 +38,13 @@
             </td>
             <td>
                 <%= r.description %>
-                <% if (r.body) { %><pre><%= JSON.stringify(r.body, null, 2) %></pre><% } %>
+                <% if (r.body) { %><div class="muted">Example body:</div><pre><%= JSON.stringify(r.body, null, 2) %></pre><% } %>
+                <% if (r.responseExample) { %>
+                <details>
+                    <summary><%= r.responseLabel || "Example response" %></summary>
+                    <pre><%= JSON.stringify(r.responseExample, null, 2) %></pre>
+                </details>
+                <% } %>
             </td>
             <% if (group.routes[0].responses) { %>
             <td><% (r.responses || []).forEach(function (line) { %><div class="resp"><%= line %></div><% }) %></td>
