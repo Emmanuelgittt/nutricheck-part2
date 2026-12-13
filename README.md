@@ -3,7 +3,7 @@
 **Team NutriCheck:** Emmanuel Okonkwo (121127252), Obioma Fortune (111118261)
 **Course:** WEB700 – Web Programming, Seneca Polytechnic
 **Trello:** https://trello.com/b/JjHscnz0/nutricheck-part-2
-**Live site (Vercel):** DEPLOYED_URL · **API docs:** DEPLOYED_URL/docs
+**Live site (Vercel):** https://nutricheck-final.vercel.app · **API docs:** https://nutricheck-final.vercel.app/docs
 
 NutriCheck helps students and families compare grocery products by their **Nutri-Score (A to E)**, calories and sugar.
 
@@ -147,7 +147,7 @@ HTML forms can only send GET or POST, so the page routes use **POST** for edit a
 
 ### 4.2 JSON API
 
-Base URL: `http://localhost:8080` locally, or DEPLOYED_URL live · Full documentation page: **`/docs`**
+Base URL: `http://localhost:8080` locally, or https://nutricheck-final.vercel.app live · Full documentation page: **`/docs`**
 
 Routes marked 🔑 need the `x-api-key` header (401 if missing, 403 if wrong).
 
@@ -288,7 +288,7 @@ The API routes that change data are now protected by an API key, but the **web p
 
 ## 9. Deployment (Vercel)
 
-**Live site:** DEPLOYED_URL
+**Live site:** https://nutricheck-final.vercel.app
 
 The app runs on **Vercel** as a serverless function and uses the same **Neon PostgreSQL** database, so the live site never reads the local JSON file.
 
