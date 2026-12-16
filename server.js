@@ -1,5 +1,5 @@
 /******************************************************************************
- * NutriCheck - WEB700 Project Part 3
+ * NutriCheck - WEB700 Project (Parts 3 and 4)
  * Team NutriCheck: Emmanuel Okonkwo (121127252), Obioma Fortune (111118261)
  *
  * Express server that reads and writes grocery products in our Neon
@@ -7,6 +7,12 @@
  *   - EJS pages for people (browse, search, filter, add, edit, delete)
  *   - JSON API routes for code and Postman (full CRUD)
  *   - /docs: an EJS page documenting every route, with the Postman collection
+ * Part 4 security:
+ *   - users table with bcrypt password hashes, login / logout / register
+ *   - sessions stored in Neon (connect-session-sequelize), secure cookies
+ *   - roles: admin (changes data) and viewer (signed-in, read-only)
+ *   - requireLogin / requireAdmin middleware protect the pages
+ *   - Helmet security headers
  * API routes that change data need an API key (x-api-key header).
  * All input is validated on the server before it reaches the database.
  ******************************************************************************/
@@ -14,18 +20,39 @@
 const express = require("express");
 const path = require("path");
 const crypto = require("crypto");
+const helmet = require("helmet");
+const session = require("express-session");
+const SequelizeStore = require("connect-session-sequelize")(session.Store);
+const bcrypt = require("bcryptjs");
 const API_ROUTES = require("./docs/api-routes");
 const { Op, fn, col } = require("sequelize");
 const sequelize = require("./config/database");
 const Product = require("./models/Product");
 const Suggestion = require("./models/Suggestion");
+const User = require("./models/User");
+const { requireLogin, requireAdmin } = require("./middleware/auth");
 
 const app = express();
 const HTTP_PORT = process.env.PORT || 8080;
+const IN_PRODUCTION = Boolean(process.env.VERCEL) || process.env.NODE_ENV === "production";
 
 app.set("trust proxy", 1); // correct http/https in /docs links when deployed behind a host
 app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
+
+// Helmet: security headers on every response (CSP, X-Content-Type-Options,
+// X-Frame-Options, Referrer-Policy, HSTS ...). Product photos come from
+// Open Food Facts, so images may load from https: sites.
+app.use(
+    helmet({
+        contentSecurityPolicy: {
+            directives: {
+                "img-src": ["'self'", "data:", "https:"],
+                "upgrade-insecure-requests": IN_PRODUCTION ? [] : null,
+            },
+        },
+    })
+);
 
 app.use(express.urlencoded({ extended: true })); // read HTML form data into req.body
 app.use(express.json()); // read JSON bodies (Postman / API) into req.body
@@ -229,19 +256,60 @@ const toFormValues = (p) => ({
 // Connect once and make sure the suggestions table exists. Every request waits
 // for this, so it also works on Vercel, where there is no start-up step.
 // ---------------------------------------------------------------------------
-let dbReady = sequelize.authenticate().then(() => Suggestion.sync()); // sync keeps existing data
+// Sessions are saved in a "sessions" table in Neon, so a login survives
+// restarts and works on Vercel (where each request can hit a new instance).
+const sessionStore = new SequelizeStore({
+    db: sequelize,
+    tableName: "sessions",
+    checkExpirationInterval: 15 * 60 * 1000, // remove expired sessions every 15 min
+    expiration: 2 * 60 * 60 * 1000, // 2 hours
+});
+
+// sync() only creates missing tables; it never deletes data
+const startDatabase = () =>
+    sequelize.authenticate()
+        .then(() => Promise.all([Suggestion.sync(), User.sync(), sessionStore.sync()]));
+
+let dbReady = startDatabase();
 dbReady.catch(() => {}); // the error is handled below (locally) or per request (Vercel)
 
 app.use((req, res, next) => {
     dbReady.then(() => next()).catch((err) => {
-        dbReady = sequelize.authenticate().then(() => Suggestion.sync()); // try again on the next request
+        dbReady = startDatabase(); // try again on the next request
         dbReady.catch(() => {});
         next(err);
     });
 });
 
+if (IN_PRODUCTION && !process.env.SESSION_SECRET) {
+    console.warn("SESSION_SECRET is not set - set it in the host's environment variables.");
+}
+
+app.use(
+    session({
+        name: "nutricheck.sid",
+        secret: process.env.SESSION_SECRET || "nutricheck-dev-session-secret",
+        store: sessionStore,
+        resave: false,
+        saveUninitialized: false, // no cookie until someone signs in
+        cookie: {
+            httpOnly: true, // JavaScript in the page cannot read the cookie
+            secure: IN_PRODUCTION, // only sent over HTTPS when deployed
+            sameSite: "lax", // not sent on cross-site form posts
+            maxAge: 2 * 60 * 60 * 1000, // session expires after 2 hours
+        },
+    })
+);
+
+// Make the signed-in user available to every EJS view as "user"
+app.use((req, res, next) => {
+    res.locals.user = req.session.user || null;
+    res.locals.isAdmin = Boolean(req.session.user && req.session.user.role === "admin");
+    next();
+});
+
 // ---------------------------------------------------------------------------
-// API security (Phase 2 - in progress)
+// API security (Phase 2)
 // Routes that change data through the API need the header  x-api-key: <key>.
 // The key comes from API_KEY in .env (or the host's settings when deployed).
 // Reading data and sending a suggestion stay public.
@@ -272,11 +340,107 @@ const requireApiKey = (req, res, next) => {
 // HTML pages (EJS)
 // ===========================================================================
 
+// ---------------------------------------------------------------------------
+// Authentication (Part 4)
+// ---------------------------------------------------------------------------
+
+const LOGIN_ERROR = "Invalid username or password."; // same message for both cases
+
+// Login form
+app.get("/login", (req, res) => {
+    if (req.session.user) return res.redirect("/dashboard");
+    res.render("login", { error: null, username: "" });
+});
+
+// Check the username and password, then start a session
+app.post("/login", async (req, res, next) => {
+    try {
+        const username = String(req.body.username || "").trim().toLowerCase();
+        const password = String(req.body.password || "");
+        const user = username ? await User.findOne({ where: { username } }) : null;
+        // bcrypt.compare hashes the typed password and compares it with the stored hash
+        const ok = user ? await bcrypt.compare(password, user.passwordHash) : false;
+        if (!ok) {
+            return res.status(401).render("login", { error: LOGIN_ERROR, username });
+        }
+        const returnTo = req.session.returnTo || "/dashboard";
+        // new session id after login, so an old (possibly stolen) id is useless
+        req.session.regenerate((err) => {
+            if (err) return next(err);
+            req.session.user = { id: user.id, name: user.name, username: user.username, role: user.role };
+            req.session.save((saveErr) => (saveErr ? next(saveErr) : res.redirect(returnTo)));
+        });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// Register: anyone can create a viewer account (admins are created by script)
+app.get("/register", (req, res) => {
+    if (req.session.user) return res.redirect("/dashboard");
+    res.render("register", { errors: [], values: {} });
+});
+
+app.post("/register", async (req, res, next) => {
+    try {
+        const name = String(req.body.name || "").trim();
+        const username = String(req.body.username || "").trim().toLowerCase();
+        const password = String(req.body.password || "");
+        const confirm = String(req.body.confirm || "");
+        const errors = [];
+        if (!name || name.length > 100) errors.push("Name is required (max 100 characters).");
+        if (!/^[a-z0-9_.-]{3,50}$/.test(username)) errors.push("Username must be 3-50 characters: letters, numbers, _ . or -.");
+        if (password.length < 8) errors.push("Password must be at least 8 characters.");
+        if (password !== confirm) errors.push("The two passwords do not match.");
+        if (!errors.length && (await User.findOne({ where: { username } }))) errors.push("That username is already taken.");
+        if (errors.length) {
+            return res.status(400).render("register", { errors, values: { name, username } });
+        }
+        const passwordHash = await bcrypt.hash(password, 12);
+        const user = await User.create({ name, username, passwordHash, role: "viewer" });
+        req.session.regenerate((err) => {
+            if (err) return next(err);
+            req.session.user = { id: user.id, name: user.name, username: user.username, role: user.role };
+            req.session.save((saveErr) => (saveErr ? next(saveErr) : res.redirect("/dashboard?welcome=1")));
+        });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// Logout: delete the session in Neon and clear the cookie
+app.post("/logout", (req, res, next) => {
+    req.session.destroy((err) => {
+        if (err) return next(err);
+        res.clearCookie("nutricheck.sid");
+        res.redirect("/?loggedout=1");
+    });
+});
+
+// Dashboard: any signed-in user; admins see more
+app.get("/dashboard", requireLogin, async (req, res, next) => {
+    try {
+        const [products, pending, gradeA] = await Promise.all([
+            Product.count(),
+            Suggestion.count({ where: { status: "pending" } }),
+            Product.count({ where: { nutriScore: "a" } }),
+        ]);
+        const stats = { products, pending, gradeA };
+        if (res.locals.isAdmin) {
+            stats.users = await User.count();
+            stats.admins = await User.count({ where: { role: "admin" } });
+        }
+        res.render("dashboard", { stats, welcome: Boolean(req.query.welcome) });
+    } catch (err) {
+        next(err);
+    }
+});
+
 // Home page
 app.get("/", async (req, res, next) => {
     try {
         const total = await Product.count(); // SELECT COUNT(*) FROM products
-        res.render("index", { total });
+        res.render("index", { total, loggedOut: Boolean(req.query.loggedout) });
     } catch (err) {
         next(err);
     }
@@ -302,12 +466,12 @@ app.get("/products", async (req, res, next) => {
 });
 
 // Form to add a new product (must come before /products/:id)
-app.get("/products/add", (req, res) => {
+app.get("/products/add", requireAdmin, (req, res) => {
     res.render("product-form", { mode: "add", values: {}, errors: [] });
 });
 
 // Save a new product: validate, then INSERT
-app.post("/products/add", async (req, res, next) => {
+app.post("/products/add", requireAdmin, async (req, res, next) => {
     try {
         const { data, errors } = validateProduct(req.body);
         if (errors.length) {
@@ -339,7 +503,7 @@ app.get("/products/:id", async (req, res, next) => {
 });
 
 // Form to edit a product, filled in with its current values
-app.get("/products/:id/edit", async (req, res, next) => {
+app.get("/products/:id/edit", requireAdmin, async (req, res, next) => {
     try {
         const product = await Product.findByPk(req.params.id);
         if (!product) return res.status(404).render("404", { url: req.originalUrl });
@@ -350,7 +514,7 @@ app.get("/products/:id/edit", async (req, res, next) => {
 });
 
 // Save changes: validate, then UPDATE
-app.post("/products/:id/edit", async (req, res, next) => {
+app.post("/products/:id/edit", requireAdmin, async (req, res, next) => {
     try {
         const product = await Product.findByPk(req.params.id);
         if (!product) return res.status(404).render("404", { url: req.originalUrl });
@@ -374,7 +538,7 @@ app.post("/products/:id/edit", async (req, res, next) => {
 });
 
 // Delete a product (form uses POST because HTML forms cannot send DELETE)
-app.post("/products/:id/delete", async (req, res, next) => {
+app.post("/products/:id/delete", requireAdmin, async (req, res, next) => {
     try {
         const product = await Product.findByPk(req.params.id);
         if (!product) return res.status(404).render("404", { url: req.originalUrl });
@@ -408,7 +572,7 @@ app.post("/suggestions", async (req, res, next) => {
 });
 
 // List suggestions, newest first, with a status filter: /suggestions?status=pending
-app.get("/suggestions", async (req, res, next) => {
+app.get("/suggestions", requireLogin, async (req, res, next) => {
     try {
         const status = STATUSES.includes(req.query.status) ? req.query.status : "";
         const suggestions = await Suggestion.findAll({
@@ -427,7 +591,7 @@ app.get("/suggestions", async (req, res, next) => {
 });
 
 // Approve: create the product, mark the suggestion approved
-app.post("/suggestions/:id/approve", async (req, res, next) => {
+app.post("/suggestions/:id/approve", requireAdmin, async (req, res, next) => {
     try {
         const suggestion = await findSuggestion(req.params.id);
         if (!suggestion) return res.status(404).render("404", { url: req.originalUrl });
@@ -440,7 +604,7 @@ app.post("/suggestions/:id/approve", async (req, res, next) => {
 });
 
 // Reject: keep the record but mark it rejected
-app.post("/suggestions/:id/reject", async (req, res, next) => {
+app.post("/suggestions/:id/reject", requireAdmin, async (req, res, next) => {
     try {
         const suggestion = await findSuggestion(req.params.id);
         if (!suggestion) return res.status(404).render("404", { url: req.originalUrl });
@@ -452,7 +616,7 @@ app.post("/suggestions/:id/reject", async (req, res, next) => {
 });
 
 // Delete a suggestion completely
-app.post("/suggestions/:id/delete", async (req, res, next) => {
+app.post("/suggestions/:id/delete", requireAdmin, async (req, res, next) => {
     try {
         const suggestion = await findSuggestion(req.params.id);
         if (!suggestion) return res.status(404).render("404", { url: req.originalUrl });

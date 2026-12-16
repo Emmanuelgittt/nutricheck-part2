@@ -1,0 +1,29 @@
+<%- include("header", { title: "Dashboard" }) %>
+<h1>Dashboard</h1>
+<% if (welcome) { %><p class="success">Welcome, <%= user.name %>! Your viewer account is ready.</p><% } %>
+<p>Signed in as <strong><%= user.name %></strong> (<%= user.username %>) &middot; role: <span class="status status-<%= isAdmin ? 'approved' : 'pending' %>"><%= user.role %></span></p>
+
+<div class="stats">
+    <div class="stat"><span class="stat-number"><%= stats.products %></span> products</div>
+    <div class="stat"><span class="stat-number"><%= stats.gradeA %></span> with Nutri-Score A</div>
+    <div class="stat"><span class="stat-number"><%= stats.pending %></span> pending suggestions</div>
+    <% if (isAdmin) { %>
+        <div class="stat"><span class="stat-number"><%= stats.users %></span> user accounts (<%= stats.admins %> admin)</div>
+    <% } %>
+</div>
+
+<h2>What you can do</h2>
+<% if (isAdmin) { %>
+    <ul>
+        <li><a href="/products/add">Add a product</a></li>
+        <li><a href="/products">Edit or delete products</a> (open a product, then Edit or Delete)</li>
+        <li><a href="/suggestions?status=pending">Review pending suggestions</a> – approve, reject or delete</li>
+    </ul>
+<% } else { %>
+    <ul>
+        <li><a href="/products">Browse and filter products</a></li>
+        <li><a href="/suggestions/new">Suggest a product</a> and <a href="/suggestions">see all suggestions</a></li>
+        <li>Adding, editing and deleting products is for administrators only.</li>
+    </ul>
+<% } %>
+<%- include("footer") %>

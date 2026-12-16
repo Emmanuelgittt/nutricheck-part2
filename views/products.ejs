@@ -3,7 +3,7 @@
 
 <% if (message) { %><p class="success"><%= message %></p><% } %>
 
-<p><a class="button" href="/products/add">+ Add a product</a></p>
+<% if (isAdmin) { %><p><a class="button" href="/products/add">+ Add a product</a></p><% } %>
 
 <!-- Filters use GET, so the choices show up in the URL as a query string -->
 <form action="/products" method="GET" class="filters">

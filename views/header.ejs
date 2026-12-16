@@ -5,16 +5,24 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><%= title %> | NutriCheck</title>
     <link rel="stylesheet" href="/style.css">
+    <script src="/app.js" defer></script>
 </head>
 <body>
 <header>
     <a class="logo" href="/">NutriCheck</a>
     <nav>
         <a href="/products">Products</a>
-        <a href="/products/add">Add Product</a>
-        <a href="/suggestions">Suggestions</a>
+        <% if (locals.isAdmin) { %><a href="/products/add">Add Product</a><% } %>
+        <a href="/suggestions/new">Suggest</a>
         <a href="/search">Search</a>
         <a href="/docs">API Docs</a>
+        <% if (locals.user) { %>
+            <a href="/dashboard">Dashboard</a>
+            <span class="who"><%= user.name %> (<%= user.role %>)</span>
+            <form action="/logout" method="POST" class="logout"><button type="submit">Log out</button></form>
+        <% } else { %>
+            <a href="/login">Log in</a>
+        <% } %>
     </nav>
 </header>
 <main>

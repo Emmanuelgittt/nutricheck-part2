@@ -1,4 +1,4 @@
-# NutriCheck – WEB700 Project Part 3
+# NutriCheck – WEB700 Final Project (Parts 1–4)
 
 **Team NutriCheck:** Emmanuel Okonkwo (121127252), Obioma Fortune (111118261)
 **Course:** WEB700 – Web Programming, Seneca Polytechnic
@@ -13,6 +13,7 @@ NutriCheck helps students and families compare grocery products by their **Nutri
 - **New: Suggestion box.** Visitors can suggest products they want added, with nutrition values. Each suggestion is reviewed: **approving** it automatically adds it to the products table.
 - **Phase 2:** an EJS page at **`/docs`** documenting every route (with example responses) and the Postman collection to download and run; **API key security** for the API routes that change data.
 - **Final phase:** **deployed on Vercel** (section 9), Postman environments for local and live testing, **sorting** (Nutri-Score, calories, sugar, name), and a **duplicate barcode check**.
+- **Part 4 (security):** a `users` table with **bcrypt** password hashes, **login / logout / register**, **sessions stored in Neon**, **admin and viewer roles** with `requireLogin` / `requireAdmin` middleware, and **Helmet** security headers (section 4.4).
 
 ---
 
@@ -27,7 +28,10 @@ Create a file called `.env` in the project folder (copy `.env.example`) and past
 ```
 DATABASE_URL=postgresql://USER:PASSWORD@HOST.neon.tech/neondb?sslmode=require
 API_KEY=a-long-random-value
+SESSION_SECRET=another-long-random-value
 ```
+
+`SESSION_SECRET` signs the login cookie (a development value is used locally if it is missing).
 
 `API_KEY` protects the API routes that change data (see 4.3). If it is left out, the server uses the development key `nutricheck-dev-key` and prints a note. `.env` is listed in `.gitignore`, so the password is never uploaded to GitHub.
 
@@ -36,6 +40,14 @@ Load the data into Neon (only needed once, or to reset the table):
 ```
 node scripts/import-to-neon.js
 ```
+
+Create an administrator account (the password is hashed with bcrypt; it is never stored):
+
+```
+node scripts/create-user.js admin "<a strong password>" admin "NutriCheck Admin"
+```
+
+Anyone can create a **viewer** account at `/register`.
 
 Start the server:
 
@@ -55,6 +67,9 @@ nutricheck/
 ├── config/database.js         ← Sequelize connection to Neon (reads DATABASE_URL from .env)
 ├── models/Product.js          ← Sequelize model for the "products" table
 ├── models/Suggestion.js       ← Sequelize model for the "suggestions" table
+├── models/User.js             ← Part 4: the "users" table (bcrypt password hashes, role)
+├── middleware/auth.js         ← Part 4: requireLogin and requireAdmin
+├── scripts/create-user.js     ← Part 4: create an admin or viewer from the terminal
 ├── docs/api-routes.js         ← Phase 2: the route list shown on the /docs page
 ├── scripts/
 │   ├── prepare-data.js        ← Part 2: cleans the raw Open Food Facts export
@@ -67,6 +82,7 @@ nutricheck/
 │   ├── suggestions.ejs, suggestion-form.ejs
 │   ├── search.ejs, 404.ejs, error.ejs
 │   ├── docs.ejs               ← Phase 2: routes and API documentation page
+│   ├── login.ejs, register.ejs, dashboard.ejs, 403.ejs  ← Part 4
 ├── public/                    ← style.css, placeholder.svg
 ├── postman/
 │   ├── NutriCheck.postman_collection.json         ← 48 requests with tests
@@ -113,6 +129,19 @@ nutricheck/
 | `status` | VARCHAR(10) | `pending` (default), `approved` or `rejected` |
 | `productId` | VARCHAR(20) | id of the product created when approved |
 | `createdAt`, `updatedAt` | TIMESTAMP | added by Sequelize |
+
+**Table: `users`** (Part 4, created automatically)
+
+| Column | Type | Rules / notes |
+|---|---|---|
+| `id` | INTEGER | **Primary key**, auto-increment |
+| `name` | VARCHAR(100) | **required** |
+| `username` | VARCHAR(50) | **required, unique**, 3–50 characters (letters, numbers, `_ . -`), stored lower-case |
+| `passwordHash` | VARCHAR(100) | **required** – bcrypt hash (cost 12), never the password itself |
+| `role` | VARCHAR(10) | `admin` or `viewer` (default `viewer`) |
+| `createdAt`, `updatedAt` | TIMESTAMP | added by Sequelize |
+
+**Table: `sessions`** (Part 4, created by `connect-session-sequelize`): `sid` (primary key), `expires`, `data`. Each login is a row; it expires after 2 hours and is deleted on logout.
 
 **How the two tables connect:** approving a suggestion runs **one database transaction** that creates the row in `products` and sets the suggestion's `status` to `approved` and its `productId` to the new product's id. Either both changes are saved or neither is.
 
@@ -220,6 +249,26 @@ Response `201 Created`:
 
 ---
 
+### 4.4 Part 4: accounts, roles and Helmet
+
+| Who | Can do |
+|---|---|
+| **Public visitor** | browse, view details, search, filter, sort, suggest a product, read `/docs`, log in or register |
+| **Viewer** (signed in) | everything above, plus the **dashboard** and the **suggestion box list** (read-only) |
+| **Administrator** | everything above, plus **add, edit and delete products** and **approve, reject or delete suggestions** |
+
+How it works (`server.js`, `middleware/auth.js`, `models/User.js`):
+
+1. **Register** (`/register`) creates a **viewer**: the password is checked (8+ characters, typed twice) and hashed with `bcrypt.hash(password, 12)`. Administrators are created with `scripts/create-user.js`.
+2. **Login** (`POST /login`) finds the user and runs `bcrypt.compare`. Wrong username **or** wrong password gives the same message, **"Invalid username or password."** (401), so attackers cannot tell which usernames exist. On success the session is **regenerated** (new id) and `{ id, name, username, role }` is stored in it.
+3. **Sessions** are saved in the **`sessions` table in Neon** (`connect-session-sequelize`), so logins survive restarts and work on Vercel. The cookie `nutricheck.sid` is **HttpOnly**, **SameSite=Lax**, **Secure** on Vercel (HTTPS only), and expires after **2 hours**.
+4. **`requireLogin`** sends visitors without a session to `/login` (302). **`requireAdmin`** also checks `role === "admin"`; a viewer gets the **403** page.
+5. **Logout** (`POST /logout`) destroys the session row and clears the cookie.
+6. **Helmet** adds security headers to every response: Content-Security-Policy (only our own scripts; no inline JavaScript), X-Content-Type-Options `nosniff`, X-Frame-Options `SAMEORIGIN`, Strict-Transport-Security, Referrer-Policy, and it removes `X-Powered-By`. Because the CSP blocks inline JavaScript, the delete confirmations moved to `public/app.js`.
+7. The **API** keeps the API-key check (section 4.3) for scripts and Postman.
+
+---
+
 ## 5. Server-side validation
 
 The same `validateProduct()` function checks data from both the HTML forms and the API, before anything is saved:
@@ -264,16 +313,19 @@ Select the environment, then click **Run collection**. Run it in order: the Crea
 | 7. Security (API key) | create without a key (401), create with a wrong key (403), delete without a key (401), check the product was not deleted, approve a suggestion without a key (401), reading stays public (200) |
 | 8. Other errors | unknown API route (404) |
 | 9. Documentation | `/docs` page (200, HTML, lists the routes), download the collection (200) |
+| 10. Authentication and roles | Helmet headers, add page and dashboard without login (302 → /login), wrong password and unknown user (same 401 message), short password on register (400), viewer login (HttpOnly cookie), viewer dashboard (200), viewer blocked from add / delete / approve (403), product not deleted, logout, dashboard needs login again |
 
-**Result (final):** 48 requests, 94 assertions, **0 failures**, locally and on the live Vercel site. (Phase 1: 35 / 69, Phase 2: 43 / 83.) The collection removes the test data it creates, so the database ends with the same 195 products.
+**Result (final, Part 4):** 64 requests, 125 assertions, **0 failures**. (Phase 1: 35 / 69, Phase 2: 43 / 83, Part 3 final: 48 / 94.) Folder 10 registers a viewer test account `postman-viewer` on its first run; viewers cannot change any data. The collection removes the test data it creates, so the database ends with the same 195 products.
 
 Screenshots of the Postman run and the matching rows in the Neon table editor are in the `screenshots/` folder.
 
 ---
 
-## 7. Known limitation
+## 7. Known limitations
 
-The API routes that change data are now protected by an API key, but the **web pages** (add, edit, delete, approve) are still open to anyone, because there are no user accounts yet. Part 4 (security) will add login, so that only admins can use those pages.
+- There is no limit on login attempts yet (rate limiting is planned).
+- There is no password-reset or email verification; an administrator resets a password with `scripts/create-user.js`.
+- Administrators can only be created from the terminal, not from the website.
 
 ---
 
@@ -296,20 +348,22 @@ How it is set up:
 
 1. `vercel.json` sends every request to `server.js` (built with `@vercel/node`) and includes the `views/`, `public/`, `docs/` and `postman/` folders.
 2. `server.js` **exports the app** (`module.exports = app`). It only calls `app.listen()` when run locally with `node server.js`; on Vercel, Vercel calls the app for each request.
-3. A small middleware waits for the database connection (`sequelize.authenticate()` + `Suggestion.sync()`) before any route runs, because a serverless function has no start-up step.
+3. A small middleware waits for the database connection (`sequelize.authenticate()` and `sync()` of the suggestions, users and sessions tables) before any route runs, because a serverless function has no start-up step.
 4. `config/database.js` loads `pg` directly (`dialectModule`) so Vercel bundles it, and uses a small connection pool.
 5. **Environment variables** are set in Vercel → Project → Settings → Environment Variables, never in GitHub:
    - `DATABASE_URL` – the Neon connection string
    - `API_KEY` – a long random secret for the protected API routes
+   - `SESSION_SECRET` – a long random secret that signs the login cookie
 
 To deploy: Vercel → **Add New → Project** → import the GitHub repo → add the two environment variables → **Deploy**. Every push to `main` deploys again automatically.
 
 ---
 
-## 10. Still to do (Part 4)
+## 10. Future improvements
 
-- **Login / admin accounts** so only admins can use the add, edit, delete and approve pages (the API is already protected by the key)
-- Paging for long product lists
+- Limit login attempts (rate limiting) and add password reset
+- Let administrators manage users and roles from a page
+- Paging for the long product list
 - Uploading product images instead of pasting a link
 
 Data: [Open Food Facts](https://world.openfoodfacts.org) (Open Database License).

@@ -1,0 +1,28 @@
+<%- include("header", { title: "Create an account" }) %>
+<h1>Create a viewer account</h1>
+<p>Viewer accounts can open the dashboard and see the suggestion box. Administrator accounts are created by the NutriCheck team.</p>
+
+<% if (errors.length) { %>
+    <div class="error-box">
+        <p><strong>Please fix the following:</strong></p>
+        <ul><% errors.forEach((e) => { %><li><%= e %></li><% }) %></ul>
+    </div>
+<% } %>
+
+<form action="/register" method="POST" class="auth-form">
+    <label>Your name
+        <input type="text" name="name" value="<%= values.name || '' %>" maxlength="100" required>
+    </label>
+    <label>Username (3–50 characters: letters, numbers, _ . -)
+        <input type="text" name="username" value="<%= values.username || '' %>" maxlength="50" autocomplete="username" required>
+    </label>
+    <label>Password (at least 8 characters)
+        <input type="password" name="password" autocomplete="new-password" required>
+    </label>
+    <label>Confirm password
+        <input type="password" name="confirm" autocomplete="new-password" required>
+    </label>
+    <button type="submit">Create account</button>
+</form>
+<p>Already have an account? <a href="/login">Log in</a>.</p>
+<%- include("footer") %>

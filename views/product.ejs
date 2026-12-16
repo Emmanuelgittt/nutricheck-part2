@@ -4,7 +4,7 @@
 <% if (message) { %><p class="success"><%= message %></p><% } %>
 
 <div class="details">
-    <img src="<%= p.image || '/placeholder.svg' %>" alt="<%= p.name %>" onerror="this.src='/placeholder.svg'">
+    <img src="<%= p.image || '/placeholder.svg' %>" alt="<%= p.name %>">
     <div>
         <h1><%= p.name %></h1>
         <p class="brand"><%= p.brand || "Unknown brand" %> <% if (p.quantity) { %>&middot; <%= p.quantity %><% } %></p>
@@ -30,14 +30,16 @@
             <p><%= p.ingredients.join(", ") %></p>
         <% } %>
 
+        <% if (isAdmin) { %>
         <div class="actions">
             <a class="button" href="/products/<%= p.id %>/edit">Edit</a>
             <!-- HTML forms can only send GET or POST, so delete uses POST -->
             <form action="/products/<%= p.id %>/delete" method="POST"
-                  onsubmit="return confirm('Delete <%= p.name.replace(/'/g, '') %>? This cannot be undone.');">
+                  data-confirm="Delete <%= p.name %>? This cannot be undone.">
                 <button type="submit" class="danger">Delete</button>
             </form>
         </div>
+        <% } %>
     </div>
 </div>
 <%- include("footer") %>

@@ -1,15 +1,18 @@
 <%- include("header", { title: "Home" }) %>
 <h1>NutriCheck</h1>
+<% if (loggedOut) { %><p class="success">You have been logged out.</p><% } %>
 <p>Compare grocery products by their Nutri-Score (A to E), calories and sugar.</p>
 <p>Our database has <strong><%= total %></strong> products, stored in Neon PostgreSQL. The data comes from <a href="https://world.openfoodfacts.org" target="_blank">Open Food Facts</a>.</p>
 <h2>Pages</h2>
 <ul>
     <li><a href="/products">/products</a> – all products as cards, with food group and Nutri-Score filters</li>
-    <li><a href="/products/add">/products/add</a> – add a new product</li>
-    <li><a href="/products/nc-001">/products/nc-001</a> – product details, with Edit and Delete</li>
+    <li><a href="/products/nc-001">/products/nc-001</a> – product details (administrators also see Edit and Delete)</li>
+    <li><a href="/products/add">/products/add</a> – add a new product (administrators only)</li>
     <li><a href="/search">/search</a> – search form</li>
     <li><a href="/suggestions/new">/suggestions/new</a> – suggest a product for us to add</li>
-    <li><a href="/suggestions">/suggestions</a> – suggestion box: approve or reject suggestions</li>
+    <li><a href="/suggestions">/suggestions</a> – suggestion box (signed-in users; administrators approve or reject)</li>
+    <li><a href="/login">/login</a> · <a href="/register">/register</a> – sign in, or create a viewer account</li>
+    <li><a href="/dashboard">/dashboard</a> – your dashboard (signed-in users)</li>
 </ul>
 <h2>JSON API</h2>
 <p>Full documentation of every route, with the Postman collection: <a href="/docs">/docs</a>. Routes that change data need an API key (x-api-key header).</p>

@@ -1,5 +1,5 @@
 <div class="card">
-    <img src="<%= p.imageSmall || '/placeholder.svg' %>" alt="<%= p.name %>" loading="lazy" onerror="this.src='/placeholder.svg'">
+    <img src="<%= p.imageSmall || '/placeholder.svg' %>" alt="<%= p.name %>" loading="lazy">
     <h3><a href="/products/<%= p.id %>"><%= p.name %></a></h3>
     <p class="brand"><%= p.brand || "Unknown brand" %></p>
     <p><span class="grade grade-<%= p.nutriScore || 'none' %>"><%= p.nutriScore ? p.nutriScore.toUpperCase() : "?" %></span>

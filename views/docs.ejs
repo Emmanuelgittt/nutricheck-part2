@@ -14,6 +14,11 @@
 </section>
 
 <section class="docs-box">
+    <h2>Security: accounts and roles (Part 4)</h2>
+    <p>The website uses <strong>login sessions</strong>. Visitors can browse, search and suggest. <strong>Viewers</strong> (signed in) can open the dashboard and the suggestion box. Only <strong>administrators</strong> can add, edit or delete products and approve suggestions. Passwords are stored as <strong>bcrypt</strong> hashes, sessions are kept in Neon and expire after 2 hours, and <strong>Helmet</strong> adds security headers to every response.</p>
+</section>
+
+<section class="docs-box">
     <h2>Security: API key</h2>
     <p>Anyone can <strong>read</strong> products and <strong>send a suggestion</strong>. Routes that <strong>change data</strong> (marked <span class="lock">key</span>) need the header:</p>
     <pre>x-api-key: &lt;our API key&gt;</pre>

@@ -4,6 +4,7 @@
 <% if (message) { %><p class="success"><%= message %></p><% } %>
 
 <p><a class="button" href="/suggestions/new">+ Suggest a product</a></p>
+<% if (!isAdmin) { %><p class="muted">You are signed in as a viewer, so you can see the suggestions. Only an administrator can approve, reject or delete them.</p><% } %>
 
 <p class="tabs">Show:
     <a href="/suggestions" class="<%= status === '' ? 'active' : '' %>">All</a>
@@ -16,7 +17,7 @@
     <p>No suggestions here yet.</p>
 <% } else { %>
     <table class="suggestions">
-        <tr><th>Product</th><th>Nutrition (per 100 g)</th><th>Note</th><th>Status</th><th>Actions</th></tr>
+        <tr><th>Product</th><th>Nutrition (per 100 g)</th><th>Note</th><th>Status</th><% if (isAdmin) { %><th>Actions</th><% } %></tr>
         <% suggestions.forEach((s) => { %>
             <tr>
                 <td>
@@ -31,15 +32,17 @@
                 <td><small><%= s.note || "" %><% if (s.submittedBy) { %><br>– <%= s.submittedBy %><% } %></small></td>
                 <td><span class="status status-<%= s.status %>"><%= s.status %></span>
                     <% if (s.productId) { %><br><a href="/products/<%= s.productId %>"><%= s.productId %></a><% } %></td>
+                <% if (isAdmin) { %>
                 <td class="row-actions">
                     <% if (s.status === "pending") { %>
                         <form action="/suggestions/<%= s.id %>/approve" method="POST"><button type="submit">Approve</button></form>
                         <form action="/suggestions/<%= s.id %>/reject" method="POST"><button type="submit" class="secondary">Reject</button></form>
                     <% } %>
-                    <form action="/suggestions/<%= s.id %>/delete" method="POST" onsubmit="return confirm('Delete this suggestion?');">
+                    <form action="/suggestions/<%= s.id %>/delete" method="POST" data-confirm="Delete this suggestion?">
                         <button type="submit" class="danger">Delete</button>
                     </form>
                 </td>
+                <% } %>
             </tr>
         <% }) %>
     </table>
